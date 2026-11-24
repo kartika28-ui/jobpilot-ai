@@ -59,14 +59,27 @@ class MongoSettings(_Section):
     database: str = "jobpilot"
 
 
+class SecuritySettings(_Section):
+    model_config = SettingsConfigDict(env_prefix="SECURITY_")
+
+    # Signs pagination cursors so a client can't forge one to see past the
+    # page boundary. Not used for anything secret; still must be overridden
+    # in production so cursors minted by one deployment aren't valid on
+    # another.
+    cursor_signing_key: str = "dev-insecure-change-me"
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     app: AppSettings
     log: LogSettings
     mongo: MongoSettings
+    security: SecuritySettings
 
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    return Settings(app=AppSettings(), log=LogSettings(), mongo=MongoSettings())
+    return Settings(
+        app=AppSettings(), log=LogSettings(), mongo=MongoSettings(), security=SecuritySettings()
+    )
