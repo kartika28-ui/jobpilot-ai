@@ -1,0 +1,62 @@
+[project]
+name = "jobpilot-ai"
+version = "0.1.0"
+description = "Candidate-side job discovery, resume optimisation and application automation backend"
+readme = "README.md"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "fastapi>=0.115",
+    "pydantic>=2.10",
+    "pydantic-settings>=2.6",
+    "structlog>=24.4",
+    "uvicorn[standard]>=0.32",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28",
+    "mypy>=1.13",
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "pytest-cov>=6.0",
+    "ruff>=0.8",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = ["-ra", "--strict-markers", "--tb=short"]
+markers = [
+    "integration: needs real infrastructure (MongoDB, Redis)",
+    "eval: runs against real AI models; never part of the default run",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+src = ["."]
+extend-exclude = ["docs", ".claude"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F", "I", "B", "UP", "N", "S", "C4", "SIM", "RET", "PTH", "ASYNC", "RUF",
+]
+ignore = []
+
+[tool.ruff.lint.isort]
+known-first-party = ["src", "tests"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+packages = ["src"]
+plugins = ["pydantic.mypy"]
+
+[tool.coverage.run]
+source = ["src"]
+branch = true
