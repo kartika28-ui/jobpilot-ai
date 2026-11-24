@@ -4,6 +4,7 @@ from src.core.config.settings import (
     LogFormat,
     LogLevel,
     LogSettings,
+    MongoSettings,
     Settings,
     get_settings,
 )
@@ -14,6 +15,7 @@ __all__ = [
     "LogFormat",
     "LogLevel",
     "LogSettings",
+    "MongoSettings",
     "Settings",
     "get_settings",
 ]

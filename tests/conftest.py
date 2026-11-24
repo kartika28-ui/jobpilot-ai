@@ -1,12 +1,23 @@
-"""Shared test fixtures."""
+"""Shared test fixtures.
+
+Loads ``.env`` into ``os.environ`` before anything else imports ``src``.
+Settings themselves don't need this (``pydantic-settings`` reads ``.env``
+directly), but integration tests that read ``MONGODB_TEST_URL`` via plain
+``os.environ.get`` do — without this, a developer's shell that hasn't
+``export``ed it falls back to the hardcoded default port, which may belong
+to a MongoDB from a completely different project.
+"""
 
 from collections.abc import AsyncIterator
 
 import pytest
+from dotenv import load_dotenv
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
-from src.main import create_app
+load_dotenv()
+
+from src.main import create_app  # noqa: E402 — must follow load_dotenv()
 
 
 @pytest.fixture

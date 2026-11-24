@@ -52,13 +52,21 @@ class LogSettings(_Section):
         return value.upper() if isinstance(value, str) else value
 
 
+class MongoSettings(_Section):
+    model_config = SettingsConfigDict(env_prefix="MONGODB_")
+
+    url: str = "mongodb://localhost:27017"
+    database: str = "jobpilot"
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     app: AppSettings
     log: LogSettings
+    mongo: MongoSettings
 
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    return Settings(app=AppSettings(), log=LogSettings())
+    return Settings(app=AppSettings(), log=LogSettings(), mongo=MongoSettings())
