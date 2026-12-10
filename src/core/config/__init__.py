@@ -8,6 +8,8 @@ from src.core.config.settings import (
     MongoSettings,
     SecuritySettings,
     Settings,
+    StorageBackendName,
+    StorageSettings,
     get_settings,
 )
 
@@ -21,5 +23,7 @@ __all__ = [
     "MongoSettings",
     "SecuritySettings",
     "Settings",
+    "StorageBackendName",
+    "StorageSettings",
     "get_settings",
 ]

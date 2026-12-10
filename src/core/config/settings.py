@@ -93,6 +93,23 @@ class AuthSettings(_Section):
         )
 
 
+class StorageBackendName(StrEnum):
+    LOCAL = "local"
+    GRIDFS = "gridfs"
+
+
+class StorageSettings(_Section):
+    """Object storage (CLAUDE.md §19.4). GridFS by default, since it needs
+    no infrastructure beyond the MongoDB already running; local filesystem
+    is available for fast, infra-free tests.
+    """
+
+    model_config = SettingsConfigDict(env_prefix="STORAGE_")
+
+    backend: StorageBackendName = StorageBackendName.GRIDFS
+    local_root: str = "./.data/storage"
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -101,6 +118,7 @@ class Settings(BaseModel):
     mongo: MongoSettings
     security: SecuritySettings
     auth: AuthSettings
+    storage: StorageSettings
 
 
 @lru_cache(maxsize=1)
@@ -111,4 +129,5 @@ def get_settings() -> Settings:
         mongo=MongoSettings(),
         security=SecuritySettings(),
         auth=AuthSettings(),
+        storage=StorageSettings(),
     )
