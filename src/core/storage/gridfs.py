@@ -21,7 +21,15 @@ class GridFSStorage:
         self._bucket = AsyncGridFSBucket(database, bucket_name=bucket_name)
 
     async def put(self, key: str, data: bytes) -> None:
+        # GridFS keys an upload by (filename, new ObjectId) and never
+        # overwrites in place. Without this, a second put() to the same key
+        # leaves the first revision's bytes stranded until a delete() — put
+        # must replace, the same way LocalStorage.put replaces a file.
+        existing = await self._bucket.find({"filename": key}).to_list()
+        existing_ids = [doc._id for doc in existing]
         await self._bucket.upload_from_stream(key, io.BytesIO(data))
+        for file_id in existing_ids:
+            await self._bucket.delete(file_id)
 
     async def get(self, key: str) -> bytes:
         try:

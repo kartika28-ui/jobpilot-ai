@@ -29,6 +29,12 @@ async def assert_delete_removes_the_key(backend: StorageBackend) -> None:
     assert await backend.exists("to-delete") is False
 
 
+async def assert_put_overwrites_an_existing_key(backend: StorageBackend) -> None:
+    await backend.put("overwrite-key", b"first")
+    await backend.put("overwrite-key", b"second")
+    assert await backend.get("overwrite-key") == b"second"
+
+
 async def assert_missing_key_raises_not_found(backend: StorageBackend) -> None:
     with pytest.raises(NotFoundError):
         await backend.get("never-written")

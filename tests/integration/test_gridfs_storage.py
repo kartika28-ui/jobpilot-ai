@@ -11,6 +11,7 @@ from tests.support.storage_contract import (
     assert_delete_removes_the_key,
     assert_empty_content_roundtrips,
     assert_missing_key_raises_not_found,
+    assert_put_overwrites_an_existing_key,
     assert_put_then_get_roundtrips,
 )
 
@@ -77,6 +78,43 @@ def test_missing_key_raises_not_found() -> None:
         try:
             backend = GridFSStorage(client[db_name])
             await assert_missing_key_raises_not_found(backend)
+        finally:
+            await client.drop_database(db_name)
+            await client.close()
+
+    asyncio.run(body())
+
+
+def test_put_overwrites_an_existing_key() -> None:
+    async def body() -> None:
+        client: AsyncMongoClient = AsyncMongoClient(TEST_MONGO_URL, serverSelectionTimeoutMS=1000)
+        await _ping_or_skip(client)
+        db_name = f"gridfs_{uuid.uuid4().hex[:12]}"
+        try:
+            backend = GridFSStorage(client[db_name])
+            await assert_put_overwrites_an_existing_key(backend)
+        finally:
+            await client.drop_database(db_name)
+            await client.close()
+
+    asyncio.run(body())
+
+
+def test_put_overwriting_an_existing_key_leaves_no_stale_revision() -> None:
+    async def body() -> None:
+        client: AsyncMongoClient = AsyncMongoClient(TEST_MONGO_URL, serverSelectionTimeoutMS=1000)
+        await _ping_or_skip(client)
+        db_name = f"gridfs_{uuid.uuid4().hex[:12]}"
+        try:
+            backend = GridFSStorage(client[db_name])
+            await backend.put("overwrite-key", b"first")
+            await backend.put("overwrite-key", b"second")
+
+            assert await backend.get("overwrite-key") == b"second"
+            remaining = await client[db_name]["fs.files"].count_documents(
+                {"filename": "overwrite-key"}
+            )
+            assert remaining == 1
         finally:
             await client.drop_database(db_name)
             await client.close()
