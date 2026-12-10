@@ -176,34 +176,35 @@ Evaluated with the `database-architecture` method. Full detail is in [database-d
   - cross-candidate analytics or BI reporting is a near-term requirement, or
   - D1 becomes (c) with complex organisation/role relationships, or
   - you expect to want `pgvector` semantic search on the same database.
-- **Supporting infrastructure:** Redis is used for the Celery broker and results, the rate-limit and cost-budget counters, and short-lived progress event streams. It never holds the source of truth.
+- **Supporting infrastructure:** *(Revised 2026-12-10.)* Celery stays the step executor (D6), but its broker technology is not committed to Redis in advance — it is chosen when the first Celery-backed workflow is implemented (Phase 1B), using the simplest option available at that point. Rate-limit and cost-budget counters default to MongoDB-based counters unless Redis is already in place for the broker. Whichever broker is chosen never holds the source of truth.
 
 #### D3. Authentication
 
-> **RESOLVED 2026-11-24:** in-house authentication. pwdlib/Argon2 password hashing, PyJWT tokens signed with our own keys, Google OAuth 2.0 sign-in that then issues our own JWT, email verification, password recovery, rate limiting, refresh-token rotation and session revocation. Identity store: **MongoDB, no tenants**, with simple roles (confirmed by the product owner, replacing the MySQL/tenant wording).
+> **RESOLVED 2026-11-24, REVISED 2026-12-10:** simplified, allowlisted authentication for a 1–4 person private tool (CLAUDE.md §19.3). Either Google OAuth 2.0 sign-in restricted to an allowlist of approved emails, or email/password with Argon2 (`pwdlib`) hashing — the application always issues its own `PyJWT`-signed session token either way. Email verification, password recovery, refresh-token rotation and session-revocation infrastructure are explicitly **not required** for the initial implementation; only basic login rate limiting is kept. Identity store: **MongoDB, no tenants**, with simple roles.
+>
+> This replaces the fuller in-house identity stack (email verification, password recovery, refresh-token rotation, session revocation) approved 2026-11-24, after the product owner reviewed the CareerPilot AI plan and judged that stack to be more than a 1–4 person tool needs right now. It can be added back later if real usage demonstrates a need — see [security-design.md §2](../architecture/security-design.md#2-authentication-d3).
 - **Options:**
   - (a) Managed OIDC identity provider (e.g. Auth0, Cognito, Firebase Auth, Keycloak). The backend verifies JWTs locally against JWKS.
-  - (b) In-house email/password plus OAuth login, using argon2 hashes and short-lived access tokens with rotating refresh tokens.
+  - (b) In-house email/password plus OAuth login, using argon2 hashes and a single session JWT (no refresh-token rotation yet).
   - (c) Extend the existing `recruitment-auth` server.
-- **Recommendation:** **(a)** if the organisation already runs or pays for an IdP. Otherwise (b) behind an `AuthVerifier` interface, so it can be swapped later.
+- **Why not (a):** adds an external dependency and account for 1–4 known users; not worth it at this scale.
 - **Why not (c):** `recruitment-auth` is tenant-centric. `AuthUser` carries `tenant_id`, `tenant_role` and `permissions`, and introspection is called over HTTP on every request (`src/services/auth/auth_client.py`). Neither fits a candidate self-sign-up product.
-- **Needed from you:** which IdP, if any, is available.
+- **Chosen:** **(b)**, simplified as described above, behind an `AuthVerifier` interface so stronger flows (refresh rotation, email verification) can be added later without changing callers.
 
 #### D4. DOCX resume template — **RESOLVED (2026-11-24)**
 Resolved by the approved decisions A1–A3 and A5–A10 in §0. The approved template is `assets/templates/jobpilot-resume-template.docx` (v2). Uploads are DOCX only.
 
 #### D5. Object storage
 
-> **RESOLVED 2026-11-24:** Google Cloud Storage (local filesystem for development and tests).
-- **Options:** GCS (Recruitment Service already has a backend: `src/core/storage/backends/gcs.py` behind `backends/protocol.py`), S3, or another provider.
-- **Recommendation:** Keep the `StorageBackend` protocol and implement **local filesystem** (dev and tests) plus the production provider of your choice.
-- **Needed from you:** which cloud you will deploy to.
+> **RESOLVED 2026-11-24, REVISED 2026-12-10:** MongoDB GridFS / BSON, behind the same `StorageBackend`/`FileStorageService` abstraction (CLAUDE.md §19.4), for both production and dev/test. Replaces the Google Cloud Storage decision, after the product owner judged a second storage provider unnecessary for a 1–4 person tool when MongoDB is already the system of record.
+- **Options:** GCS (Recruitment Service already has a backend: `src/core/storage/backends/gcs.py` behind `backends/protocol.py`), S3, GridFS, or another provider.
+- **Chosen:** **GridFS/BSON**, behind the `StorageBackend` protocol, so a swap to a cloud provider later (if file volume grows) does not touch service code. Smaller files may be stored as plain BSON documents where that's simpler; GridFS is used once a file is large enough to need chunking/streaming.
 
 ### Group B — blocks Phase 1B (minimal AI worker framework and `resume_analyzer`) and later AI phases
 
 #### D6. Orchestration mechanism
 
-> **RESOLVED 2026-11-24:** option (a), our own MongoDB-persisted step runner executed by Celery.
+> **RESOLVED 2026-11-24, CLARIFIED 2026-12-10:** option (a), our own MongoDB-persisted step runner executed by Celery. Celery itself is unchanged; what's now explicitly deferred is the broker choice (see D2's "Supporting infrastructure" note above) — Redis is not committed to in advance, and is added only when an actual Celery-backed workflow needs it (Phase 1B), not speculatively.
 - **Option (a), recommended:** A small **DB-persisted step runner on Celery**:
   - a `workflow_runs` document with step records;
   - one Celery task that advances a run;
@@ -266,7 +267,7 @@ Resolved by the approved decisions A1–A3 and A5–A10 in §0. The approved tem
 
 #### D11. Data retention periods
 
-> **RESOLVED 2026-11-24:** see CLAUDE.md §19, item 11. It applies to MongoDB, GCS, Redis, Celery results and temporary files (there is no MySQL or MinIO).
+> **RESOLVED 2026-11-24, REVISED 2026-12-10:** see CLAUDE.md §19, item 11. It applies to MongoDB (including GridFS-stored files, per D5), the Celery broker's results store wherever that ends up living (D6), and temporary files (there is no MySQL, MinIO or GCS).
 Proposed defaults, for your approval:
 
 | Data | Proposed retention |
@@ -284,6 +285,13 @@ Proposed defaults, for your approval:
 - `gmail.readonly` is a Google **restricted scope**. A public production app needs OAuth verification and an annual third-party security assessment.
 - **Decide:** whether to accept that cost, or use a narrower approach (the candidate forwards emails to a platform inbox, or tracks manually) for the first release.
 
+#### D13. Frontend hosting and data region (added 2026-12-10)
+
+> **RESOLVED 2026-12-10:** local-only. No cloud deployment (CLAUDE.md §19.14). MongoDB runs locally (not Atlas), Streamlit runs locally (not Streamlit Community Cloud) for 2–3 known users on the same machine or local network, and the FastAPI backend binds to localhost or the local network only. The US-hosting-vs-India-data-handling tension the CareerPilot AI plan raised does not apply while nothing leaves the local machine.
+- **Consequence:** no TLS/HSTS requirement for the pilot (§8 of [security-design.md](../architecture/security-design.md) assumed "production" TLS everywhere; for local-only use, that's relevant again only if this is ever exposed beyond localhost). No signed-URL or CDN concerns for file downloads (moot anyway after D5's move to GridFS). Deployment tasks in the roadmap's later phases (containerised deploy, CI/CD) are **not required** to reach a usable local tool — `docker-compose.yml` + `docker-compose.infra.yml` run on the candidate's own machine.
+- **Not yet decided:** whether the Streamlit frontend code lives in this repository or a separate one. CLAUDE.md §19.13 keeps this repository backend-and-workers-only; a Streamlit app that only calls the local API can live anywhere, including a `frontend/` folder outside `src/` in this same repo for convenience.
+- **Revisit if:** the tool is ever used by people outside the local network, or moved off the owner's machine.
+
 ---
 
 ## 4. Risk register
@@ -299,7 +307,7 @@ Proposed defaults, for your approval:
 | K5 | LLM hallucinates skills, metrics or titles during tailoring. | AI | High / High | R3 (identity fields are copied by code). Every bullet must cite fact IDs. A deterministic validator checks numbers, skills and tense against the cited facts. An LLM entailment check runs second. On failure the system reverts to the original fact wording, never ships the unvalidated text. The candidate approves before use. |
 | K6 | AI-inferred data reaches a resume, or extracted data is presented as verified. | Data consistency | Medium / High | `verification_status` can become `confirmed` only through a candidate action endpoint, never from a worker. A single `is_resume_eligible()` function implements A4. Snapshots include only eligible facts and keep their categories. A schema test forbids labelling `RESUME_EXTRACTION` facts as verified. A unit test asserts that no worker code path writes `confirmed`. |
 | K7 | Concurrent edits to the Fact Base (two tabs, or a re-upload during review). | Data consistency | Medium / Medium | Optimistic concurrency on the working document (a `revision` integer checked in the update filter). Re-upload *merges*, never overwrites confirmed facts. This generalises Recruitment Service's "extracted never clobbers manual" rule (`CandidateRepository.update_identity(overwrite=False)`). |
-| K8 | Model cost grows with candidates × jobs. | Cost | High / Medium | JD analysis cached per job (R9). Eligibility filters before any LLM call. A daily per-candidate token budget enforced in Redis. Batch limits per run. Cost is recorded on every worker run. Smaller models for classification workers. |
+| K8 | Model cost grows with candidates × jobs. | Cost | High / Medium | JD analysis cached per job (R9). Eligibility filters before any LLM call. A daily per-candidate token budget enforced with a MongoDB-based counter (or Redis, once/if it's introduced for the Celery broker — D6). Batch limits per run. Cost is recorded on every worker run. Smaller models for classification workers. |
 | K9 | Job sources change format, rate-limit us or revoke access. | Job discovery | High / Medium | One adapter per source with contract tests on recorded fixtures. A per-source circuit breaker and backoff. Source health recorded per run. A failure of one source never fails the discovery workflow. |
 | K10 | Application automation violates platform terms or submits duplicates. | Automation | Medium / High | Track C/B first (D10). Unique (candidate, job) application index. Submission requires an approval record that matches the exact resume version and answers. Adapters are allow-listed per ATS. No CAPTCHA or authentication bypass, ever. |
 | K11 | Prompt injection via JDs, emails or resumes alters behaviour (e.g. an email that "marks application as offer"). | Security | Medium / High | Untrusted-content wrapping. No tools on workers. Outputs only *propose* state transitions, which the state machine validates. Low-confidence or high-impact transitions (offer, rejection) require candidate confirmation. |
@@ -315,9 +323,9 @@ Proposed defaults, for your approval:
 
 ## 5. Assumptions made in this blueprint (please confirm or correct)
 
-1. The frontend is a separate application consuming this API. This repo is backend plus workers only, as in Recruitment Service.
+1. The frontend is a separate application (decided 2026-12-10 as Streamlit; CLAUDE.md §19.13) consuming this API. This repo is backend plus workers only, as in Recruitment Service.
 2. English-language resumes and job descriptions for the first release.
-3. A first-release scale of thousands of candidates and up to hundreds of thousands of job postings. Under this assumption a single MongoDB replica set and one Redis are sufficient.
+3. A first-release scale of thousands of candidates and up to hundreds of thousands of job postings. Under this assumption a single MongoDB replica set is sufficient; whether a Redis instance is also needed depends on when the Celery broker decision (D6) actually requires one.
 4. Candidates are adults who consent to processing of their data by the AI providers you choose.
 5. No employer-side features. Employers are never users of this platform.
-6. Uploads are DOCX only (A8, confirmed 2026-11-24).
+6. Uploads are DOCX only (A8, confirmed 2026-11-24; reconfirmed 2026-12-10 against the CareerPilot AI plan's proposal to also accept PDF).

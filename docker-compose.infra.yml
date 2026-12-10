@@ -1,6 +1,11 @@
-# Local development infrastructure: MongoDB, a throwaway MongoDB for
-# integration tests, and Redis. Separate compose project from the app
+# Local development infrastructure: MongoDB and a throwaway MongoDB for
+# integration tests. Separate compose project from the app
 # (docker-compose.yml), so infra keeps its own lifecycle.
+#
+# No Celery broker (e.g. Redis) is provisioned here yet. The orchestration
+# decision (CLAUDE.md §19.5, technical-decisions.md D6) keeps Celery as the
+# step executor, but its broker is chosen when F-08 actually implements the
+# Celery app, not stood up speculatively beforehand.
 #
 #   docker compose -f docker-compose.infra.yml up -d
 #   docker compose -f docker-compose.infra.yml --profile test up -d mongo-test
@@ -33,15 +38,5 @@ services:
       timeout: 5s
       retries: 5
 
-  redis:
-    image: redis:7-alpine
-    restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
-    ports:
-      - "6380:6379"
-    volumes:
-      - redis-data:/data
-
 volumes:
   mongo-data:
-  redis-data:

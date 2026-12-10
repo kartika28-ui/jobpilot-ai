@@ -17,7 +17,7 @@ project-hum/
 ├── .env.example                    # every setting documented; no real values
 ├── Dockerfile                      # single app image (api / workers / beat by command)
 ├── docker-compose.yml              # api, workers, beat
-├── docker-compose.infra.yml        # mongo (replica set), mongo-test, redis — separate project
+├── docker-compose.infra.yml        # mongo (replica set), mongo-test — separate project; redis is added here only when a Celery broker is actually needed (D6)
 ├── assets/
 │   └── templates/
 │       └── jobpilot-resume-template.docx   # APPROVED canonical template v2 (CLAUDE.md §18.1) — read-only, checksum-verified, never regenerated
@@ -28,12 +28,12 @@ project-hum/
 ├── src/
 │   ├── main.py                     # create_app(): middleware, handlers, routers, lifespan
 │   ├── core/
-│   │   ├── config/                 # settings.py (get_settings), sections: app, mongo, redis, storage, auth, llm, celery, security
+│   │   ├── config/                 # settings.py (get_settings), sections: app, mongo, storage (GridFS), auth, llm, celery, security; a redis section is added only once a Celery broker needs it (D6)
 │   │   ├── container.py            # typed AppContainer: builds repositories → services; lifespan wiring
 │   │   ├── logging.py              # structlog config + PII redaction processor
 │   │   ├── exceptions.py           # DomainError hierarchy + ErrorCode (no HTTP)
 │   │   ├── security/               # auth_verifier.py, principal.py, crypto.py (MultiFernet), signing.py (HMAC), safe_http.py (SSRF-safe client)
-│   │   ├── storage/                # protocol.py (StorageBackend), local.py, <provider>.py
+│   │   ├── storage/                # protocol.py (StorageBackend), local.py, gridfs.py (D5)
 │   │   ├── llm/                    # factory.py (ChatModelFactory), usage.py, pricing.py, rate_limit.py
 │   │   └── time.py                 # utc_now(), PartialDate
 │   ├── database/
@@ -115,7 +115,7 @@ project-hum/
     ├── conftest.py                 # settings override via get_settings.cache_clear(); no import-order hacks
     ├── support/                    # fake_llm.py (FakeChatModel), docx_builder.py, factories.py, fake_storage.py
     ├── unit/                       # mirrors src/
-    ├── integration/                # real Mongo/Redis (marker: integration)
+    ├── integration/                # real Mongo (and the Celery broker, once one exists — marker: integration)
     ├── contract/                   # job-source & ATS adapters against recorded fixtures
     └── evals/                      # golden sets per AI worker (marker: eval; not in default run)
 ```

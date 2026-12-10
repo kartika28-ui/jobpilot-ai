@@ -1764,23 +1764,23 @@ When working on resume generation or resume-template changes:
 
 ## 19. Approved Platform Decisions
 
-*(Approved by the product owner on 2026-11-24. These override any conflicting recommendation in the draft planning documents.)*
+*(Approved by the product owner on 2026-11-24. These override any conflicting recommendation in the draft planning documents. Items 3, 4 and 5 were revised on 2026-12-10 after reviewing the CareerPilot AI plan; the revision is noted inline in each item.)*
 
 1. **Users.** A personal tool for 2–4 users for now. Candidate-level data isolation is still mandatory, because the system holds several people's resumes.
 
 2. **Database.** MongoDB for application data: Fact Base, resumes, jobs, matches, applications, workflow and worker runs, and audit.
 
-3. **Authentication and authorisation.** Custom, in-house. No vendor-managed user pool or external identity provider manages identity.
-   - Passwords: Argon2 hashing and verification via `pwdlib`.
-   - Tokens: application JWTs signed and verified with `PyJWT`, using signing keys controlled by the team.
-   - Google sign-in: Google OAuth 2.0 is used only to verify identity; the application then issues its own JWT.
-   - Required: email verification, password recovery, rate limiting, refresh-token rotation, session revocation and secure key management.
-   - Roles and permissions are seeded and maintained through migrations, and authorisation decisions are made by the application.
-   - **Identity store (confirmed 2026-11-24): MongoDB, no tenants.** Users, credentials, sessions and refresh tokens, verification and recovery tokens, and roles and permissions all live in MongoDB, in the same database as the application data. Roles are simple (`candidate`, `admin`) and permission codes are seeded by migrations. There is no tenant model and no MySQL. This supersedes the MySQL/tenant wording of the original decision text, which conflicted with items 1 and 2.
+3. **Authentication and authorisation.** *(Revised 2026-12-10 — simplified for a 1–4 person private tool; replaces the fuller in-house identity stack approved 2026-11-24.)* Simple, allowlisted authentication. No vendor-managed user pool or external identity provider manages identity, and no enterprise identity platform is built.
+   - Approved approach: either (a) Google OAuth 2.0 sign-in restricted to an allowlist of approved candidate email addresses, or (b) email/password with Argon2 hashing via `pwdlib`. Pick whichever is faster to implement first; both can coexist.
+   - The application always issues its own session token (a `PyJWT`-signed JWT) after sign-in; Google is only used to verify identity, never as the session authority.
+   - **Not required for the initial implementation:** self-serve email verification, password-recovery flows, refresh-token rotation, or session-revocation infrastructure. Add these only if real usage demonstrates a need — do not build them speculatively.
+   - Basic rate limiting on the login endpoint is still required, since it is cheap and prevents credential-stuffing against the allowlist.
+   - Roles and permissions are seeded and maintained through migrations, and authorisation decisions are made by the application. Roles stay minimal (`candidate`, `admin`).
+   - **Identity store: MongoDB, no tenants.** Users, credentials, sessions and the email allowlist all live in MongoDB, in the same database as the application data. There is no tenant model and no MySQL.
 
-4. **Object storage.** Google Cloud Storage. Local filesystem for development and tests.
+4. **Object storage.** *(Revised 2026-12-10 — replaces the Google Cloud Storage decision approved 2026-11-24.)* MongoDB GridFS / BSON, behind a `FileStorageService` abstraction, for both production and development/test. Store file metadata (owner, file type, original filename, version, created date) alongside the file content. Keeping the abstraction in place means the backing store can be swapped for an S3-compatible provider later, without rewriting the services that call it, if file volume grows enough to justify it.
 
-5. **Orchestration.** A custom workflow step runner whose state is persisted in MongoDB and executed by Celery. Completed steps are skipped on retry. LangGraph is not the orchestrator.
+5. **Orchestration.** A custom workflow step runner whose state is persisted in MongoDB and executed by Celery. Completed steps are skipped on retry. LangGraph is not the orchestrator. *(Clarified 2026-12-10: Celery stays as the step executor. The Celery broker technology — Redis or a lighter alternative — is not fixed in advance; decide it when the first Celery-backed workflow is actually implemented (Phase 1B), and use the simplest option that unblocks that work. Likewise, rate-limit and cost-budget counters default to MongoDB-based counters unless Redis is already in place for the broker; only add Redis as committed infrastructure when an actual operational need — real concurrency, real queueing — makes it necessary, not speculatively.)*
 
 6. **AI providers and models.**
    - OpenAI is the target provider, with data handling for India.
@@ -1857,7 +1857,7 @@ When working on resume generation or resume-template changes:
     | Audit logs | 1 year, excluding passwords, tokens, resume contents and email bodies |
     | Deleted accounts | Access disabled immediately; deletion from primary systems completed within 30 days |
 
-    - Retention applies consistently across every storage system in use: databases, object storage, Redis, Celery results, temporary files and generated documents. Concretely: MongoDB (application data and identity), Google Cloud Storage (files), Redis (broker, cache, rate limits), Celery results, and temporary files. The original decision text named MySQL and MinIO; neither is used, per items 3 and 4.
+    - Retention applies consistently across every storage system in use: MongoDB (application data, identity, and files via GridFS — item 4), Celery/broker results and rate-or-cost counters wherever they end up living (item 5), and temporary files. The original decision text named MySQL, MinIO and Google Cloud Storage; none of those are used, per items 3 and 4.
     - Expired AI inputs and outputs are cleaned up automatically.
     - Account deletion includes previous resume versions and derived documents.
     - A deletion workflow tracks completion across all storage systems.
@@ -1867,4 +1867,6 @@ When working on resume generation or resume-template changes:
 
 12. **Gmail integration.** Still open. Needed only for Phase 8.
 
-13. **Scope.** Backend first. The frontend is deferred, and this repository contains the backend and workers only.
+13. **Scope.** Backend first. This repository contains the backend and workers only. *(Clarified 2026-12-10: the frontend is decided as a Streamlit application, but it is still deferred — it lives outside this repository's implementation order, which proceeds through the backend phases in `docs/implementation/implementation-roadmap.md` first.)*
+
+14. **Hosting and data region.** *(Resolved 2026-12-10.)* No cloud deployment for now. This runs entirely on the candidate's own machine, for 2–3 known users on the same local network: MongoDB running locally (not Atlas), the Streamlit app started locally (not Streamlit Community Cloud), and the FastAPI backend bound to localhost or the local network. The US-hosting question raised by the CareerPilot AI plan does not apply while nothing leaves the local machine. Revisit this decision if the tool is ever deployed off-machine.

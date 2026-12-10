@@ -18,7 +18,7 @@ Evaluated using the `database-architecture` workflow.
 | Reporting | Per-candidate dashboards only. No cross-candidate BI is planned. | Aggregation pipelines are sufficient |
 | Team and reuse | Team already runs MongoDB in production, has integration-test patterns, migration-ledger patterns and a fake collection. The project-hum skills assume MongoDB. | Strong |
 
-**Recommendation:** MongoDB (replica set). Redis is supporting infrastructure only.
+**Recommendation:** MongoDB (replica set), also used for file storage via GridFS/BSON (D5, revised 2026-12-10). A Celery broker (Redis or a lighter option) is supporting infrastructure, added only when Phase 1B actually needs one (D6).
 
 **Choose PostgreSQL instead if** cross-candidate analytics, foreign-key-heavy B2B organisation models (decision D1 option c), or `pgvector` become near-term requirements.
 

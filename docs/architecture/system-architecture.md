@@ -83,7 +83,7 @@ The candidate stays in control. Every irreversible or outward-facing action need
 
 ```
                  ┌────────────────────────────── Clients ──────────────────────────────┐
-                 │  Web app (separate repo)        Browser extension (Track B, [D10])  │
+                 │  Streamlit app (separate repo)  Browser extension (Track B, [D10])  │
                  └───────────────┬─────────────────────────────────┬───────────────────┘
                                  │ HTTPS + bearer JWT [D3]         │
                                  ▼                                 ▼
@@ -94,14 +94,17 @@ The candidate stays in control. Every irreversible or outward-facing action need
 └──────────────┬─────────────────────────────────────┬──────────────────────────────────────────────────┘
                │                                     │
                ▼                                     ▼
-       ┌──────────────┐                     ┌─────────────────┐            ┌──────────────────────┐
-       │  MongoDB [D2]│◄────────────────────│ Redis           │            │ Object storage [D5]  │
-       │  system of   │                     │ broker/results, │            │ resumes, generated   │
-       │  record      │                     │ rate/cost       │            │ DOCX, packets        │
-       └──────▲───────┘                     │ counters, events│            └──────────▲───────────┘
-              │                             └───────▲─────────┘                       │
-              │                                     │                                 │
-┌─────────────┴─────────────────── Celery workers (same codebase, role per queue) ─────┴─────────────────┐
+       ┌───────────────────────┐          ┌───────────────────────┐
+       │  MongoDB [D2]         │◄─────────│  Celery broker [D6]    │
+       │  system of record;    │          │  Redis or a lighter    │
+       │  files via GridFS     │          │  option — not fixed    │
+       │  [D5]; rate/cost      │          │  in advance, chosen    │
+       │  counters (Mongo-     │          │  when Phase 1B needs   │
+       │  based by default)    │          │  one                  │
+       └──────▲────────────────┘          └───────────▲────────────┘
+              │                                       │
+              │                                       │
+┌─────────────┴───────────────────── Celery workers (same codebase, role per queue) ───────────────────────┐
 │  queue "documents"  : validation, extraction, template parsing, rendering (CPU, no LLM)               │
 │  queue "ai"         : workflow steps that call AI workers (I/O-bound, rate-limited)                   │
 │  queue "discovery"  : source adapters, normalisation, dedup                                           │
@@ -218,6 +221,6 @@ GET /v1/me/workflow-runs/{run_id}  → step-level progress for UI polling
 | `worker-ai` | app image | I/O-bound; concurrency limited by provider rate limits |
 | `worker-discovery` / `worker-integrations` | app image | Can share one process at first |
 | `beat` | app image | Exactly one instance |
-| MongoDB replica set, Redis | infrastructure compose file (separate project, as in Recruitment Service's `docker-compose.infra.yml`) | A replica set is needed if multi-document transactions are used |
+| MongoDB replica set, (Celery broker — [D6, deferred]) | infrastructure compose file (separate project, as in Recruitment Service's `docker-compose.infra.yml`) | A replica set is needed if multi-document transactions are used. Redis is added to this compose file only once Phase 1B actually needs a Celery broker; it is not stood up speculatively. |
 
 A single app image is enough while guardrails stay structural (decision D8). If ML guardrails are adopted, add a heavier image for one worker role only, as Recruitment Service does for its document worker.

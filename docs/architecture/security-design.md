@@ -22,14 +22,13 @@
 
 **Interface.** The API depends on `AuthVerifier.verify(token) -> Principal{subject, email, auth_time, scopes}`. Routes never touch the token itself.
 
-**Decided implementation (CLAUDE.md §19.3): in-house authentication.**
-- **Passwords:** Argon2id hashing and verification via `pwdlib`.
-- **Access tokens:** short-lived (≤ 15 min) application JWTs, signed and verified with `PyJWT` using team-held keys. Algorithm allow-list; check `iss`, `aud`, `exp` and `nbf`; a `kid` header so keys can be rotated.
-- **Refresh tokens:** rotated on every use, with reuse detection. Stored hashed. Bound to a session record, so sessions can be revoked.
-- **Google sign-in:** OAuth 2.0 / OIDC. Verify Google's ID token (issuer, audience, signature, `email_verified`), then issue our own JWT. Google is only an identity-verification method, never the session authority.
-- **Account flows:** email verification and password recovery, using single-use, short-lived, hashed tokens. Rate limiting on login, sign-up, recovery and verification endpoints.
+**Decided implementation (CLAUDE.md §19.3, revised 2026-12-10): simplified, allowlisted authentication.** Scaled down for a 1–4 person private tool; the fuller flow below (account self-service, refresh rotation, revocation) is deliberately deferred, not dropped — add it only if real usage shows a need.
+- **Sign-in:** either (a) Google OAuth 2.0 / OIDC restricted to an allowlist of approved candidate email addresses, or (b) email/password with Argon2id hashing via `pwdlib`. Both can be supported behind the same `AuthVerifier` interface.
+- **Session token:** a single application JWT, signed and verified with `PyJWT` using team-held keys, issued after either sign-in path succeeds. Algorithm allow-list; check `iss`, `aud`, `exp` and `nbf`; a `kid` header so keys can be rotated. Google is only an identity-verification method for (a), never the session authority.
+- **Not in the initial implementation:** refresh-token rotation, session revocation, self-serve email verification, and self-serve password recovery. Password-recovery for the pilot's 1–4 known users can be handled manually (re-issue a password) until a self-serve flow is worth building.
+- **Kept:** basic rate limiting on the login endpoint, because it's cheap and the allowlist is small enough that credential stuffing is a real nuisance risk.
 - **Roles and permissions:** seeded through migrations.
-- **Identity store:** MongoDB (`users`, `sessions`, `auth_tokens`), with no tenants (CLAUDE.md §19.3).
+- **Identity store:** MongoDB (`users`, `sessions`), with no tenants (CLAUDE.md §19.3).
 
 **Candidate provisioning.** On the first authenticated request, upsert `candidates` by `auth_subject` (unique index). This is race-safe through a single atomic upsert.
 
@@ -135,9 +134,8 @@ Untrusted inputs are resumes, JDs, emails, ATS form questions and source payload
 
 | Layer | Control |
 |---|---|
-| In transit | TLS everywhere: the client to API, and every internal connection (MongoDB, Redis, providers) in production. HSTS on the API. |
-| At rest: database | MongoDB storage encryption (managed service default, or encrypted volumes). Encrypted backups. |
-| At rest: object storage | Provider server-side encryption. Buckets are private. Downloads go only through short-lived signed URLs issued after an ownership check. |
+| In transit | TLS everywhere: the client to API, and every internal connection (MongoDB, the Celery broker once one exists, providers) in production. HSTS on the API. |
+| At rest: database and files | MongoDB storage encryption (managed service default, or encrypted volumes) covers both application data and GridFS-stored files (CLAUDE.md §19.4), since files now live in the same database rather than a separate object-storage provider. Encrypted backups. Downloads go only through an ownership-checked API endpoint; GridFS has no public URL to sign. |
 | Field-level | OAuth tokens and, optionally, answers marked `is_sensitive` are encrypted with **MultiFernet** (`core/security/crypto.py`). Key rotation is supported from day one. The reference project's `CredentialCipher` (`src/core/tenancy/crypto.py`) uses a single key and cannot rotate. |
 | Secrets | Environment or secret manager only, loaded through settings. `.env` is git-ignored and `.env.example` documents the keys. A startup check fails if a required secret is missing. |
 
@@ -167,7 +165,7 @@ Untrusted inputs are resumes, JDs, emails, ATS form questions and source payload
 
 ## 10. Abuse and resource protection
 
-**Rate limiting.** A Redis-backed fixed-window or token-bucket limiter, keyed by principal and by IP, applies to:
+**Rate limiting.** A fixed-window or token-bucket limiter, keyed by principal and by IP — backed by a MongoDB counter by default, or Redis if/when one is already in place for the Celery broker (D6) — applies to:
 - authentication endpoints
 - uploads (e.g. 10 per hour)
 - workflow starts

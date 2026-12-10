@@ -119,7 +119,7 @@ class WorkerRunner:
         # 1. cfg = registry.config_for(worker.name)          (typed; fails at startup if missing)
         # 2. prompt = prompts.load(worker.name, cfg.prompt_version)
         # 3. model = ChatModelFactory.create(cfg) with structured-output strategy per provider
-        # 4. budget check (candidate daily token budget, Redis)  → BudgetExceeded (non-retryable)
+        # 4. budget check (candidate daily token budget; MongoDB counter by default, Redis if one already exists — D6)  → BudgetExceeded (non-retryable)
         # 5. invoke with asyncio.timeout(cfg.run_timeout_s); retry ONLY retryable categories, max cfg.max_attempts
         #    - schema-validation failure counts as retryable once (re-ask), then OUTPUT_INVALID
         # 6. issues = worker.validate_output(data, output) → if blocking issues: OUTPUT_REJECTED
@@ -394,6 +394,6 @@ The reference project's routing lessons still apply inside steps: deterministic 
 ### 5.3 Concurrency and cost control
 
 - AI calls run on the `ai` queue, with worker concurrency sized to the provider rate limits.
-- A Redis-backed token bucket per provider is shared across processes. Recruitment Service's `InMemoryRateLimiter` works per process only.
+- A token bucket per provider, shared across processes, backed by a MongoDB counter by default or Redis once one is in place for the Celery broker (D6). Recruitment Service's `InMemoryRateLimiter` works per process only, which this must improve on either way.
 - Each candidate has a daily token budget (setting), checked by `WorkerRunner` before each call.
 - Batch steps (matching many jobs) process at most N items per step execution, then re-enqueue the remainder. This keeps tasks short and their timing predictable.
