@@ -12,7 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from src.core.exceptions import DomainError, ErrorCode
+from src.core.exceptions import DomainError, ErrorCode, RateLimitedError
 from src.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -35,9 +35,13 @@ def _envelope(
 async def _handle_domain_error(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, DomainError)  # noqa: S101 — registered only for DomainError
     logger.warning("domain_error", code=exc.code.value, status_code=exc.status_code)
+    headers = None
+    if isinstance(exc, RateLimitedError):
+        headers = {"Retry-After": str(exc.retry_after_seconds)}
     return JSONResponse(
         status_code=exc.status_code,
         content=_envelope(exc.code, exc.message, exc.details or None, _request_id(request)),
+        headers=headers,
     )
 
 

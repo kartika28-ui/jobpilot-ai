@@ -69,6 +69,30 @@ class SecuritySettings(_Section):
     cursor_signing_key: str = "dev-insecure-change-me"
 
 
+class AuthSettings(_Section):
+    """Allowlisted email/password auth (CLAUDE.md §19.3). No refresh-token
+    rotation or session revocation by design, so there is one setting for
+    token lifetime and nothing for a sessions store.
+    """
+
+    model_config = SettingsConfigDict(env_prefix="AUTH_")
+
+    jwt_secret: str = "dev-insecure-change-me"  # noqa: S105 — dev-only default, not a real secret
+    jwt_algorithm: str = "HS256"
+    access_token_ttl_minutes: int = 60 * 24
+    # Comma-separated list of emails allowed to register. Empty means no one
+    # can register yet — intentional: an empty allowlist must not silently
+    # mean "everyone", for a tool meant for 2-4 named people.
+    allowed_emails: str = ""
+    login_rate_limit_per_minute: int = 5
+
+    @property
+    def allowed_email_set(self) -> frozenset[str]:
+        return frozenset(
+            email.strip().lower() for email in self.allowed_emails.split(",") if email.strip()
+        )
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -76,10 +100,15 @@ class Settings(BaseModel):
     log: LogSettings
     mongo: MongoSettings
     security: SecuritySettings
+    auth: AuthSettings
 
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     return Settings(
-        app=AppSettings(), log=LogSettings(), mongo=MongoSettings(), security=SecuritySettings()
+        app=AppSettings(),
+        log=LogSettings(),
+        mongo=MongoSettings(),
+        security=SecuritySettings(),
+        auth=AuthSettings(),
     )

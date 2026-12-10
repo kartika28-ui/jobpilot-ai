@@ -16,6 +16,9 @@ class ErrorCode(StrEnum):
     VALIDATION_FAILED = "VALIDATION_FAILED"
     SERVICE_UNAVAILABLE = "SERVICE_UNAVAILABLE"
     INTERNAL_ERROR = "INTERNAL_ERROR"
+    AUTHENTICATION_FAILED = "AUTHENTICATION_FAILED"
+    FORBIDDEN = "FORBIDDEN"
+    RATE_LIMITED = "RATE_LIMITED"
 
 
 class DomainError(Exception):
@@ -86,11 +89,62 @@ class ServiceUnavailableError(DomainError):
         )
 
 
+class AuthenticationError(DomainError):
+    """Credentials are missing, wrong, or the bearer token is invalid/expired.
+
+    One message for every cause (unknown email, wrong password, bad token),
+    so a response never confirms which part was wrong.
+    """
+
+    def __init__(
+        self,
+        message: str = "Invalid email or password.",
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(
+            code=ErrorCode.AUTHENTICATION_FAILED, message=message, status_code=401, details=details
+        )
+
+
+class ForbiddenError(DomainError):
+    """The caller is authenticated but not allowed to do this."""
+
+    def __init__(
+        self,
+        message: str = "You are not allowed to do this.",
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(
+            code=ErrorCode.FORBIDDEN, message=message, status_code=403, details=details
+        )
+
+
+class RateLimitedError(DomainError):
+    """Too many requests; the caller should retry after ``retry_after_seconds``."""
+
+    def __init__(
+        self,
+        message: str = "Too many requests. Please try again later.",
+        *,
+        retry_after_seconds: int,
+    ) -> None:
+        super().__init__(
+            code=ErrorCode.RATE_LIMITED,
+            message=message,
+            status_code=429,
+            details={"retry_after_seconds": retry_after_seconds},
+        )
+        self.retry_after_seconds = retry_after_seconds
+
+
 __all__ = [
+    "AuthenticationError",
     "ConflictError",
     "DomainError",
     "ErrorCode",
+    "ForbiddenError",
     "NotFoundError",
+    "RateLimitedError",
     "ServiceUnavailableError",
     "ValidationFailedError",
 ]

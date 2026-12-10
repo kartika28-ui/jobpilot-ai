@@ -1,5 +1,6 @@
 from src.core.config.settings import (
     AppSettings,
+    AuthSettings,
     Environment,
     LogFormat,
     LogLevel,
@@ -12,6 +13,7 @@ from src.core.config.settings import (
 
 __all__ = [
     "AppSettings",
+    "AuthSettings",
     "Environment",
     "LogFormat",
     "LogLevel",
