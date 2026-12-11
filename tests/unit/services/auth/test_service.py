@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 
@@ -46,6 +47,14 @@ class _FakeCandidateRepository:
         return candidate
 
 
+class _FakeAuditService:
+    def __init__(self) -> None:
+        self.recorded: list[dict[str, Any]] = []
+
+    async def record(self, **kwargs: Any) -> None:
+        self.recorded.append(kwargs)
+
+
 @pytest.fixture
 def settings() -> AuthSettings:
     return AuthSettings(  # type: ignore[call-arg]
@@ -57,7 +66,9 @@ def settings() -> AuthSettings:
 
 @pytest.fixture
 def service(settings: AuthSettings) -> AuthService:
-    return AuthService(_FakeCandidateRepository(), settings, FixedWindowRateLimiter(limit=5))
+    return AuthService(
+        _FakeCandidateRepository(), settings, FixedWindowRateLimiter(limit=5), _FakeAuditService()
+    )
 
 
 async def test_register_issues_a_token_for_an_allowlisted_email(
@@ -104,6 +115,17 @@ async def test_login_fails_with_the_wrong_password(service: AuthService) -> None
         await service.login(email="allowed@example.com", password="wrong password")
 
 
+async def test_register_records_an_audit_entry(service: AuthService) -> None:
+    await service.register(
+        email="allowed@example.com", password="correct horse battery", request_id="req-42"
+    )
+
+    audit_service: _FakeAuditService = service._audit_service  # type: ignore[attr-defined]
+    assert audit_service.recorded[0]["action"] == "candidate.registered"
+    assert audit_service.recorded[0]["request_id"] == "req-42"
+    assert "email" not in audit_service.recorded[0].get("metadata", {})
+
+
 async def test_login_fails_for_an_unknown_email_with_the_same_error_as_a_wrong_password(
     service: AuthService,
 ) -> None:
@@ -114,7 +136,9 @@ async def test_login_fails_for_an_unknown_email_with_the_same_error_as_a_wrong_p
 
 
 async def test_login_is_rate_limited_per_email(settings: AuthSettings) -> None:
-    service = AuthService(_FakeCandidateRepository(), settings, FixedWindowRateLimiter(limit=2))
+    service = AuthService(
+        _FakeCandidateRepository(), settings, FixedWindowRateLimiter(limit=2), _FakeAuditService()
+    )
     await service.register(email="allowed@example.com", password="correct horse battery")
 
     for _ in range(2):

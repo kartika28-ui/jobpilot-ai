@@ -14,7 +14,9 @@ from src.core.security.passwords import hash_password, verify_password
 from src.core.security.rate_limit import FixedWindowRateLimiter
 from src.core.security.tokens import TokenPayload, create_access_token
 from src.repositories.candidates import CandidateRepository
+from src.schemas.audit import ActorType
 from src.schemas.candidate import Candidate, Role
+from src.services.audit.service import AuditService
 
 
 class AuthService:
@@ -23,12 +25,14 @@ class AuthService:
         repository: CandidateRepository,
         settings: AuthSettings,
         login_rate_limiter: FixedWindowRateLimiter,
+        audit_service: AuditService,
     ) -> None:
         self._repository = repository
         self._settings = settings
         self._login_rate_limiter = login_rate_limiter
+        self._audit_service = audit_service
 
-    async def register(self, *, email: str, password: str) -> str:
+    async def register(self, *, email: str, password: str, request_id: str | None = None) -> str:
         normalized_email = email.lower()
         if normalized_email not in self._settings.allowed_email_set:
             raise ForbiddenError("This email is not allowed to register.")
@@ -40,9 +44,16 @@ class AuthService:
         candidate = await self._repository.create(
             email=normalized_email, password_hash=hash_password(password), role=Role.CANDIDATE
         )
+        await self._audit_service.record(
+            actor_type=ActorType.CANDIDATE,
+            actor_id=candidate.id,
+            candidate_id=candidate.id,
+            action="candidate.registered",
+            request_id=request_id,
+        )
         return self._issue_token(candidate)
 
-    async def login(self, *, email: str, password: str) -> str:
+    async def login(self, *, email: str, password: str, request_id: str | None = None) -> str:
         normalized_email = email.lower()
         if not self._login_rate_limiter.allow(normalized_email):
             raise RateLimitedError(retry_after_seconds=60)
@@ -51,6 +62,13 @@ class AuthService:
         if candidate is None or not verify_password(password, candidate.password_hash):
             raise AuthenticationError()
 
+        await self._audit_service.record(
+            actor_type=ActorType.CANDIDATE,
+            actor_id=candidate.id,
+            candidate_id=candidate.id,
+            action="candidate.login",
+            request_id=request_id,
+        )
         return self._issue_token(candidate)
 
     def _issue_token(self, candidate: Candidate) -> str:

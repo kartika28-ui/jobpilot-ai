@@ -60,6 +60,15 @@ def test_register_then_login_then_wrong_password(monkeypatch: pytest.MonkeyPatch
                 assert register_response.status_code == 201
                 assert register_response.json()["access_token"]
 
+                audit_count = await client[db_name]["audit_logs"].count_documents(
+                    {"action": "candidate.registered", "candidate_id": {"$exists": True}}
+                )
+                assert audit_count == 1
+                recorded = await client[db_name]["audit_logs"].find_one(
+                    {"action": "candidate.registered"}
+                )
+                assert recorded["request_id"] == register_response.headers["X-Request-ID"]
+
                 not_allowed = await http.post(
                     "/v1/auth/register",
                     json={"email": "stranger@example.com", "password": "correct-horse-battery"},

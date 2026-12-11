@@ -13,14 +13,17 @@ from src.core.config import get_settings
 from src.core.container import AppContainer
 from src.core.logging import configure_logging
 from src.database.index_registry import ensure_indexes
+from src.repositories.audit_logs import AUDIT_LOG_INDEXES
 from src.repositories.candidates import CANDIDATE_INDEXES
+
+_INDEX_REGISTRY = {**CANDIDATE_INDEXES, **AUDIT_LOG_INDEXES}
 
 
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     container = AppContainer(get_settings())
     await container.connect()
-    await ensure_indexes(container.mongo.database, CANDIDATE_INDEXES)
+    await ensure_indexes(container.mongo.database, _INDEX_REGISTRY)
     app.state.container = container
     try:
         yield
