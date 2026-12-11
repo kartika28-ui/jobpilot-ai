@@ -13,10 +13,12 @@ dependencies = [
     "pymongo>=4.15",
     "structlog>=24.4",
     "uvicorn[standard]>=0.32",
+    "celery[redis]>=5.7",
 ]
 
 [dependency-groups]
 dev = [
+    "celery-types>=0.26.0",
     "httpx>=0.28",
     "mypy>=1.13",
     "pytest>=8.3",
