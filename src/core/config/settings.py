@@ -12,7 +12,7 @@ from enum import StrEnum
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, PositiveInt, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
@@ -114,16 +114,34 @@ class CelerySettings(_Section):
     """Background task execution (CLAUDE.md §19.5, decision D6). Valkey is
     the broker and result backend — open-source, Redis-protocol-compatible,
     so the connection URLs below still use the ``redis://`` scheme.
+
+    The ordering invariant (soft < hard < visibility timeout) matters
+    operationally, not just cosmetically: with ``task_acks_late=True``, a
+    hard limit at or past the visibility timeout lets the broker redeliver
+    a still-running task to another worker, so it executes twice.
     """
 
     model_config = SettingsConfigDict(env_prefix="CELERY_")
 
-    broker_url: str = "redis://localhost:6379/0"
-    result_backend_url: str = "redis://localhost:6379/1"
-    task_time_limit_seconds: int = 300
-    task_soft_time_limit_seconds: int = 240
-    broker_visibility_timeout_seconds: int = 3600
-    worker_max_memory_per_child_kb: int = 200_000
+    broker_url: str = "redis://localhost:6380/0"
+    result_backend_url: str = "redis://localhost:6380/1"
+    task_time_limit_seconds: PositiveInt = 300
+    task_soft_time_limit_seconds: PositiveInt = 240
+    broker_visibility_timeout_seconds: PositiveInt = 3600
+    worker_max_memory_per_child_kb: PositiveInt = 200_000
+
+    @model_validator(mode="after")
+    def _check_limit_ordering(self) -> "CelerySettings":
+        if self.task_soft_time_limit_seconds >= self.task_time_limit_seconds:
+            raise ValueError(
+                "task_soft_time_limit_seconds must be less than task_time_limit_seconds"
+            )
+        if self.task_time_limit_seconds >= self.broker_visibility_timeout_seconds:
+            raise ValueError(
+                "task_time_limit_seconds must be less than broker_visibility_timeout_seconds, "
+                "or acks_late can cause the broker to redeliver a still-running task"
+            )
+        return self
 
 
 class Settings(BaseModel):

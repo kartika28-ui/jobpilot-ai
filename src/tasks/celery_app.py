@@ -7,6 +7,7 @@ infra-only tasks that don't belong to a domain yet.
 """
 
 import asyncio
+import contextlib
 from collections.abc import Coroutine
 from typing import Any
 
@@ -15,6 +16,9 @@ from celery.signals import worker_process_init
 from kombu import Queue
 
 from src.core.config import get_settings
+from src.core.logging import get_logger
+
+logger = get_logger(__name__)
 
 QUEUE_NAMES: tuple[str, ...] = ("default", "documents", "ai", "discovery", "integrations")
 
@@ -54,6 +58,24 @@ def _init_worker_process(**kwargs: Any) -> None:
 
 
 def run_async[T](coro: Coroutine[Any, Any, T]) -> T:
-    if _worker_loop is not None:
-        return _worker_loop.run_until_complete(coro)
-    return asyncio.run(coro)
+    if _worker_loop is None:
+        return asyncio.run(coro)
+
+    # A signal-delivered exception (SoftTimeLimitExceeded, most notably)
+    # can interrupt run_until_complete while it's blocked waiting for I/O,
+    # which unwinds this function without the wrapped task ever finishing.
+    # Left alone, that task stays scheduled on _worker_loop and keeps
+    # running during some later, unrelated run_async call on the same
+    # worker child. The explicit Task + cancel-and-drain below is what
+    # stops that: only reached when the task is still pending, so the
+    # normal "coroutine raised its own exception" path (task.done() is
+    # True either way) is untouched.
+    task: asyncio.Task[T] = _worker_loop.create_task(coro)
+    try:
+        return _worker_loop.run_until_complete(task)
+    finally:
+        if not task.done():
+            task.cancel()
+            with contextlib.suppress(Exception, asyncio.CancelledError):
+                _worker_loop.run_until_complete(task)
+            logger.warning("run_async_task_cancelled", coro=repr(coro))
