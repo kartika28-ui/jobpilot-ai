@@ -6,7 +6,7 @@ import pytest
 import structlog
 
 from src.core.config import LogFormat, LogSettings
-from src.core.logging import REDACTED, configure_logging, redact_sensitive_values
+from src.core.logging import REDACTED, configure_logging, is_sensitive_key, redact_sensitive_values
 
 
 def _redact(event: dict[str, object]) -> dict[str, object]:
@@ -106,3 +106,9 @@ def test_configure_logging_is_idempotent() -> None:
     _capture(LogSettings())
 
     assert len(logging.getLogger().handlers) == 1
+
+
+def test_is_sensitive_key_flags_known_pii_keys() -> None:
+    assert is_sensitive_key("email") is True
+    assert is_sensitive_key("candidate_email") is True
+    assert is_sensitive_key("job_title") is False

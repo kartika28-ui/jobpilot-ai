@@ -64,3 +64,12 @@ async def test_reraises_other_operation_failures() -> None:
 
     with pytest.raises(OperationFailure):
         await safe_create_index(collection, IndexSpec(keys=[("a", 1)]))
+
+
+async def test_safe_create_index_passes_expire_after_seconds() -> None:
+    collection = _FakeCollection()
+    spec = IndexSpec(keys=[("at", 1)], name="ttl_at", expire_after_seconds=31536000)
+
+    await safe_create_index(collection, spec)
+
+    assert collection.calls[0]["kwargs"]["expireAfterSeconds"] == 31536000

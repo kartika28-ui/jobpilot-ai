@@ -28,6 +28,7 @@ class IndexSpec(BaseModel):
     unique: bool = False
     name: str | None = None
     partial_filter_expression: dict[str, Any] | None = None
+    expire_after_seconds: int | None = None
 
 
 class _IndexableCollection(Protocol):
@@ -47,6 +48,8 @@ async def safe_create_index(collection: _IndexableCollection, spec: IndexSpec) -
     kwargs: dict[str, Any] = {"unique": spec.unique, "name": spec.name}
     if spec.partial_filter_expression is not None:
         kwargs["partialFilterExpression"] = spec.partial_filter_expression
+    if spec.expire_after_seconds is not None:
+        kwargs["expireAfterSeconds"] = spec.expire_after_seconds
 
     try:
         await collection.create_index(spec.keys, **kwargs)

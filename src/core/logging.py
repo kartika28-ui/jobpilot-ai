@@ -44,14 +44,14 @@ _SENSITIVE_KEYS = frozenset(
 _SENSITIVE_SUFFIXES = ("_email", "_phone", "_password", "_secret", "_token", "_api_key")
 
 
-def _is_sensitive(key: str) -> bool:
+def is_sensitive_key(key: str) -> bool:
     lowered = key.lower()
     return lowered in _SENSITIVE_KEYS or lowered.endswith(_SENSITIVE_SUFFIXES)
 
 
 def _redact(value: Any) -> Any:
     if isinstance(value, Mapping):
-        return {k: REDACTED if _is_sensitive(str(k)) else _redact(v) for k, v in value.items()}
+        return {k: REDACTED if is_sensitive_key(str(k)) else _redact(v) for k, v in value.items()}
     if isinstance(value, list | tuple):
         return [_redact(item) for item in value]
     return value
@@ -64,7 +64,7 @@ def redact_sensitive_values(
     for key in list(event_dict):
         if key == "event":
             continue
-        event_dict[key] = REDACTED if _is_sensitive(key) else _redact(event_dict[key])
+        event_dict[key] = REDACTED if is_sensitive_key(key) else _redact(event_dict[key])
     return event_dict
 
 
@@ -117,4 +117,10 @@ def get_logger(name: str) -> structlog.stdlib.BoundLogger:
     return logger
 
 
-__all__ = ["REDACTED", "configure_logging", "get_logger", "redact_sensitive_values"]
+__all__ = [
+    "REDACTED",
+    "configure_logging",
+    "get_logger",
+    "is_sensitive_key",
+    "redact_sensitive_values",
+]
