@@ -22,7 +22,9 @@ class AppContainer:
         self.login_rate_limiter = FixedWindowRateLimiter(
             limit=settings.auth.login_rate_limit_per_minute
         )
-        self._rate_limit_redis: redis.Redis = redis.Redis.from_url(settings.rate_limit.redis_url)
+        self._rate_limit_redis: redis.Redis = redis.Redis.from_url(
+            settings.rate_limit.redis_url, socket_connect_timeout=1, socket_timeout=1
+        )
         self.rate_limiter = RedisFixedWindowRateLimiter(
             self._rate_limit_redis,
             limit=settings.rate_limit.requests_per_window,

@@ -35,7 +35,10 @@ async def _running_app(db_name: str, monkeypatch: pytest.MonkeyPatch) -> AsyncIt
     monkeypatch.setenv("MONGODB_URL", TEST_MONGO_URL)
     monkeypatch.setenv("MONGODB_DATABASE", db_name)
     monkeypatch.setenv("RATE_LIMIT_REQUESTS_PER_WINDOW", "2")
-    monkeypatch.setenv("RATE_LIMIT_WINDOW_SECONDS", "60")
+    # Deliberately not the default (60): proves Retry-After reflects the
+    # real configured window rather than happening to match a hardcoded
+    # value that coincides with the default (Review Focus #5).
+    monkeypatch.setenv("RATE_LIMIT_WINDOW_SECONDS", "37")
     get_settings.cache_clear()
     try:
         app = create_app()
@@ -73,6 +76,26 @@ def test_exceeding_the_limit_returns_429_with_retry_after_and_a_request_id(
         assert body_json["error"]["code"] == "RATE_LIMITED"
         assert body_json["request_id"] is not None
         assert "Retry-After" in third.headers
-        assert third.headers["Retry-After"] == "60"
+        assert third.headers["Retry-After"] == "37"
+
+    asyncio.run(body())
+
+
+def test_unreachable_redis_fails_open_instead_of_500ing_every_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Abuse protection must not become a single point of failure for a
+    # 2-4 person local tool: if Valkey is down, requests (including
+    # /health) must still succeed, not 500.
+    async def body() -> None:
+        db_name = f"ratelimit_http_{uuid.uuid4().hex[:12]}"
+        monkeypatch.setenv("RATE_LIMIT_REDIS_URL", "redis://localhost:1/0")
+        async with (
+            _running_app(db_name, monkeypatch) as app,
+            AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http,
+        ):
+            response = await http.get("/health")
+
+        assert response.status_code == 200
 
     asyncio.run(body())

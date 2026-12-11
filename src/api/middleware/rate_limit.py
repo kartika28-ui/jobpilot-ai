@@ -17,6 +17,7 @@ plan or registration-order mistake).
 
 from typing import TYPE_CHECKING, Any
 
+from redis.exceptions import RedisError
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import Response
@@ -24,7 +25,10 @@ from starlette.responses import Response
 from src.api.exception_handlers import domain_error_response
 from src.core.config import AuthSettings
 from src.core.exceptions import RateLimitedError
+from src.core.logging import get_logger
 from src.core.security.tokens import InvalidTokenError, decode_access_token
+
+logger = get_logger(__name__)
 
 if TYPE_CHECKING:
     from src.core.container import AppContainer
@@ -54,8 +58,19 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         key = key_for_request(request, container.settings.auth)
-        if not await container.rate_limiter.allow(key):
-            exc = RateLimitedError(retry_after_seconds=container.settings.rate_limit.window_seconds)
-            return domain_error_response(request, exc)
+        try:
+            allowed = await container.rate_limiter.allow(key)
+        except RedisError as redis_error:
+            # Abuse protection must not become a single point of failure:
+            # a 2-4 person local tool with Valkey down should still serve
+            # /health and everything else, not 500 on every request.
+            logger.warning("rate_limiter_unavailable", error=str(redis_error))
+            return await call_next(request)
+
+        if not allowed:
+            rate_limited = RateLimitedError(
+                retry_after_seconds=container.settings.rate_limit.window_seconds
+            )
+            return domain_error_response(request, rate_limited)
 
         return await call_next(request)
