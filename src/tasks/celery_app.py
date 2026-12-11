@@ -32,6 +32,11 @@ celery_app.conf.update(
     worker_max_memory_per_child=_settings.worker_max_memory_per_child_kb,
     task_default_queue="default",
     task_queues=tuple(Queue(name) for name in QUEUE_NAMES),
+    # Celery only registers tasks from modules it has actually imported —
+    # starting a worker with `-A src.tasks.celery_app` imports this module
+    # alone, not its sibling task modules. Each new task module gets listed
+    # here so the worker discovers it at startup.
+    include=["src.tasks.sample_tasks"],
 )
 
 # One event loop per forked worker child, created in worker_process_init
