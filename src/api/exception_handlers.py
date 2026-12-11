@@ -32,8 +32,16 @@ def _envelope(
     }
 
 
-async def _handle_domain_error(request: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, DomainError)  # noqa: S101 — registered only for DomainError
+def domain_error_response(request: Request, exc: DomainError) -> JSONResponse:
+    """Build the envelope response for a `DomainError`.
+
+    Exposed (not private) because middleware can't rely on raising a
+    `DomainError` and letting FastAPI's registered exception handlers
+    catch it — Starlette only runs those handlers for exceptions raised
+    from a route/endpoint, not from another middleware's `dispatch`
+    (`RateLimitMiddleware` hits exactly this). Middleware that needs this
+    envelope calls this function directly instead.
+    """
     logger.warning("domain_error", code=exc.code.value, status_code=exc.status_code)
     headers = None
     if isinstance(exc, RateLimitedError):
@@ -43,6 +51,11 @@ async def _handle_domain_error(request: Request, exc: Exception) -> JSONResponse
         content=_envelope(exc.code, exc.message, exc.details or None, _request_id(request)),
         headers=headers,
     )
+
+
+async def _handle_domain_error(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, DomainError)  # noqa: S101 — registered only for DomainError
+    return domain_error_response(request, exc)
 
 
 async def _handle_request_validation_error(request: Request, exc: Exception) -> JSONResponse:
