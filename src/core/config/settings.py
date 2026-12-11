@@ -144,6 +144,21 @@ class CelerySettings(_Section):
         return self
 
 
+class RateLimitSettings(_Section):
+    """Abuse protection (CLAUDE.md §19.5, security-design.md §10), backed
+    by the Valkey instance F-08 already stood up — per decision D6, a
+    second counter mechanism (e.g. MongoDB) isn't needed once a broker
+    already exists.
+    """
+
+    model_config = SettingsConfigDict(env_prefix="RATE_LIMIT_")
+
+    redis_url: str = "redis://localhost:6380/2"
+    requests_per_window: PositiveInt = 300
+    window_seconds: PositiveInt = 60
+    enabled: bool = True
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -154,6 +169,7 @@ class Settings(BaseModel):
     auth: AuthSettings
     storage: StorageSettings
     celery: CelerySettings
+    rate_limit: RateLimitSettings
 
 
 @lru_cache(maxsize=1)
@@ -166,4 +182,5 @@ def get_settings() -> Settings:
         auth=AuthSettings(),
         storage=StorageSettings(),
         celery=CelerySettings(),
+        rate_limit=RateLimitSettings(),
     )
