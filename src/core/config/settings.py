@@ -110,6 +110,22 @@ class StorageSettings(_Section):
     local_root: str = "./.data/storage"
 
 
+class CelerySettings(_Section):
+    """Background task execution (CLAUDE.md §19.5, decision D6). Valkey is
+    the broker and result backend — open-source, Redis-protocol-compatible,
+    so the connection URLs below still use the ``redis://`` scheme.
+    """
+
+    model_config = SettingsConfigDict(env_prefix="CELERY_")
+
+    broker_url: str = "redis://localhost:6379/0"
+    result_backend_url: str = "redis://localhost:6379/1"
+    task_time_limit_seconds: int = 300
+    task_soft_time_limit_seconds: int = 240
+    broker_visibility_timeout_seconds: int = 3600
+    worker_max_memory_per_child_kb: int = 200_000
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -119,6 +135,7 @@ class Settings(BaseModel):
     security: SecuritySettings
     auth: AuthSettings
     storage: StorageSettings
+    celery: CelerySettings
 
 
 @lru_cache(maxsize=1)
@@ -130,4 +147,5 @@ def get_settings() -> Settings:
         security=SecuritySettings(),
         auth=AuthSettings(),
         storage=StorageSettings(),
+        celery=CelerySettings(),
     )

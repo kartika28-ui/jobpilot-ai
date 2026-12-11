@@ -1,6 +1,7 @@
 from src.core.config.settings import (
     AppSettings,
     AuthSettings,
+    CelerySettings,
     Environment,
     LogFormat,
     LogLevel,
@@ -16,6 +17,7 @@ from src.core.config.settings import (
 __all__ = [
     "AppSettings",
     "AuthSettings",
+    "CelerySettings",
     "Environment",
     "LogFormat",
     "LogLevel",
