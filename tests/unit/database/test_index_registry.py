@@ -7,10 +7,21 @@ from pymongo.errors import OperationFailure
 from src.database.index_registry import IndexSpec, safe_create_index
 
 
+class _FakeDatabase:
+    def __init__(self) -> None:
+        self.commands: list[dict[str, Any]] = []
+
+    async def command(self, command: dict[str, Any]) -> dict[str, Any]:
+        self.commands.append(command)
+        return {"ok": 1}
+
+
 class _FakeCollection:
-    def __init__(self, raise_code: int | None = None) -> None:
+    def __init__(self, raise_code: int | None = None, name: str = "fake_collection") -> None:
         self.calls: list[dict[str, Any]] = []
         self._raise_code = raise_code
+        self.name = name
+        self.database = _FakeDatabase()
 
     async def create_index(self, keys: Sequence[tuple[str, int]], **kwargs: Any) -> str:
         self.calls.append({"keys": keys, "kwargs": kwargs})
@@ -73,3 +84,37 @@ async def test_safe_create_index_passes_expire_after_seconds() -> None:
     await safe_create_index(collection, spec)
 
     assert collection.calls[0]["kwargs"]["expireAfterSeconds"] == 31536000
+
+
+async def test_ttl_option_conflict_applies_a_coll_mod() -> None:
+    # Code 85 (IndexOptionsConflict) on a TTL spec means the index exists
+    # with the same keys but a different expireAfterSeconds — swallowing it
+    # like any other "already exists" case would silently keep the old
+    # retention value forever. This must update it instead.
+    collection = _FakeCollection(raise_code=85, name="audit_logs")
+    spec = IndexSpec(keys=[("at", 1)], name="ttl_at", expire_after_seconds=60)
+
+    await safe_create_index(collection, spec)
+
+    assert collection.database.commands == [
+        {"collMod": "audit_logs", "index": {"keyPattern": {"at": 1}, "expireAfterSeconds": 60}}
+    ]
+
+
+async def test_non_ttl_option_conflict_does_not_attempt_a_coll_mod() -> None:
+    collection = _FakeCollection(raise_code=85)
+
+    await safe_create_index(collection, IndexSpec(keys=[("a", 1)]))  # no expire_after_seconds
+
+    assert collection.database.commands == []
+
+
+async def test_key_specs_conflict_does_not_attempt_a_coll_mod() -> None:
+    # Code 86 means the existing index has different keys under this name,
+    # which collMod (matched by keyPattern) cannot safely resolve.
+    collection = _FakeCollection(raise_code=86)
+    spec = IndexSpec(keys=[("at", 1)], name="ttl_at", expire_after_seconds=60)
+
+    await safe_create_index(collection, spec)
+
+    assert collection.database.commands == []

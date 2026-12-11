@@ -31,12 +31,30 @@ class IndexSpec(BaseModel):
     expire_after_seconds: int | None = None
 
 
+class _CommandRunningDatabase(Protocol):
+    async def command(self, command: dict[str, Any]) -> Any: ...
+
+
 class _IndexableCollection(Protocol):
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def database(self) -> _CommandRunningDatabase: ...
+
     async def create_index(
         self,
         keys: Sequence[tuple[str, int]],
         **kwargs: Any,
     ) -> str: ...
+
+
+# IndexOptionsConflict: same keys, same name, different options (e.g. a
+# changed expireAfterSeconds). Code 86 (IndexKeySpecsConflict, different
+# keys under the same name) is excluded here on purpose: collMod matches
+# by keyPattern, so it cannot safely resolve a keys mismatch.
+_OPTIONS_CONFLICT_CODE = 85
+_ALREADY_EXISTS_CODES = frozenset({_OPTIONS_CONFLICT_CODE, 86})
 
 
 async def safe_create_index(collection: _IndexableCollection, spec: IndexSpec) -> None:
@@ -54,6 +72,24 @@ async def safe_create_index(collection: _IndexableCollection, spec: IndexSpec) -
     try:
         await collection.create_index(spec.keys, **kwargs)
     except OperationFailure as exc:
+        if exc.code == _OPTIONS_CONFLICT_CODE and spec.expire_after_seconds is not None:
+            # A TTL value change lands here on every later deploy: the
+            # index already exists with the old expireAfterSeconds.
+            # Swallowing this like any other "already exists" conflict
+            # would silently keep the old retention period forever.
+            await collection.database.command(
+                {
+                    "collMod": collection.name,
+                    "index": {
+                        "keyPattern": dict(spec.keys),
+                        "expireAfterSeconds": spec.expire_after_seconds,
+                    },
+                }
+            )
+            logger.info(
+                "index_ttl_updated", name=spec.name, expire_after_seconds=spec.expire_after_seconds
+            )
+            return
         if exc.code in _ALREADY_EXISTS_CODES:
             logger.info("index_already_exists", name=spec.name, code=exc.code)
             return

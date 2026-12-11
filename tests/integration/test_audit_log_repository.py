@@ -86,3 +86,32 @@ def test_ttl_index_is_configured_for_one_year() -> None:
             await client.close()
 
     asyncio.run(body())
+
+
+def test_list_page_is_not_supported() -> None:
+    # BaseRepository.list_page sorts and builds cursors on "created_at",
+    # but audit entries are timestamped "at" (database-design.md §3.4).
+    # Without this override, a caller gets a bare KeyError instead of a
+    # clear signal that this method isn't meaningful here yet.
+    async def body() -> None:
+        client: AsyncMongoClient = AsyncMongoClient(TEST_MONGO_URL, serverSelectionTimeoutMS=1000)
+        await _ping_or_skip(client)
+        db_name = f"audit_{uuid.uuid4().hex[:12]}"
+        try:
+            repo = AuditLogRepository(client[db_name])
+            await repo.append(
+                actor=AuditActor(type=ActorType.SYSTEM, id=None),
+                candidate_id=None,
+                action="a",
+                entity=None,
+                metadata={},
+                request_id=None,
+            )
+
+            with pytest.raises(NotImplementedError):
+                await repo.list_page({})
+        finally:
+            await client.drop_database(db_name)
+            await client.close()
+
+    asyncio.run(body())

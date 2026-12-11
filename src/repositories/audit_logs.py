@@ -13,6 +13,7 @@ from pymongo.asynchronous.database import AsyncDatabase
 from src.database.index_registry import IndexRegistry, IndexSpec
 from src.repositories.base import BaseRepository
 from src.schemas.audit import AuditActor, AuditEntity, AuditLogEntry
+from src.schemas.common import Page
 
 COLLECTION_NAME = "audit_logs"
 
@@ -53,3 +54,18 @@ class AuditLogRepository(BaseRepository[AuditLogEntry]):
         }
         result = await self._collection.insert_one(document)
         return self._parse({**document, "_id": result.inserted_id})
+
+    async def list_page(
+        self, query: dict[str, Any], *, limit: int = 20, cursor: str | None = None
+    ) -> Page[AuditLogEntry]:
+        # BaseRepository.list_page sorts and builds cursors on
+        # "created_at"; audit entries are timestamped "at"
+        # (database-design.md §3.4), so inheriting it unchanged would sort
+        # on a field that doesn't exist and fail confusingly once a page
+        # has more than one document. No caller needs this yet (roadmap
+        # F-09 scopes this repository to `append` only) — raise clearly
+        # until a real consumer defines how audit logs should be listed.
+        raise NotImplementedError(
+            "AuditLogRepository does not support list_page yet; it would need to sort on "
+            "'at', not BaseRepository's 'created_at'."
+        )

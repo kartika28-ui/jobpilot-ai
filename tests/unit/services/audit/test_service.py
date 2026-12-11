@@ -75,6 +75,34 @@ async def test_record_rejects_a_sensitive_metadata_key() -> None:
         )
 
 
+async def test_record_rejects_a_sensitive_key_nested_inside_a_dict() -> None:
+    repository = _FakeAuditLogRepository()
+    service = AuditService(repository)
+
+    with pytest.raises(ValidationFailedError):
+        await service.record(
+            actor_type=ActorType.CANDIDATE,
+            actor_id="candidate-1",
+            candidate_id="candidate-1",
+            action="candidate.login",
+            metadata={"details": {"email": "someone@example.com"}},
+        )
+
+
+async def test_record_rejects_a_sensitive_key_nested_inside_a_list() -> None:
+    repository = _FakeAuditLogRepository()
+    service = AuditService(repository)
+
+    with pytest.raises(ValidationFailedError):
+        await service.record(
+            actor_type=ActorType.CANDIDATE,
+            actor_id="candidate-1",
+            candidate_id="candidate-1",
+            action="candidate.login",
+            metadata={"items": [{"ok": 1}, {"phone": "555-1234"}]},
+        )
+
+
 async def test_two_record_calls_each_produce_their_own_entry() -> None:
     repository = _FakeAuditLogRepository()
     service = AuditService(repository)
