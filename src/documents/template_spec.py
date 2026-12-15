@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 import docx
 from docx.enum.text import WD_TAB_ALIGNMENT
 from docx.oxml.ns import qn
+from lxml import etree
 from pydantic import BaseModel, ConfigDict
 
 from src.core.config import get_settings
@@ -104,10 +105,15 @@ def load_verified_template(
     return document
 
 
-def _doc_default_rpr(paragraph: "Paragraph") -> Any | None:
+def _document_of(paragraph: "Paragraph") -> "Document":
     # DocumentPart (the real runtime type of `.part` here) has `.document`;
     # the stubs only type `.part` as the narrower StoryPart, which doesn't.
-    styles_element = paragraph.part.document.styles.element  # type: ignore[attr-defined]
+    document: Document = paragraph.part.document  # type: ignore[attr-defined]
+    return document
+
+
+def _doc_default_rpr(document: "Document") -> Any | None:
+    styles_element = document.styles.element
     doc_defaults = styles_element.find(qn("w:docDefaults"))
     if doc_defaults is None:
         return None
@@ -117,23 +123,85 @@ def _doc_default_rpr(paragraph: "Paragraph") -> Any | None:
     return rpr_default.find(qn("w:rPr"))
 
 
+def _theme_font_typeface(document: "Document", theme_ref: str) -> str | None:
+    """Resolve a `w:rFonts` theme reference (e.g. "minorHAnsi") to its
+    actual typeface via the document's theme part. Every document
+    python-docx itself creates via ``docx.Document()`` sets its default
+    font this way rather than with an explicit ``w:ascii``."""
+    font_tag = "majorFont" if theme_ref.lower().startswith("major") else "minorFont"
+    for rel in document.part.rels.values():
+        if not rel.reltype.endswith("/theme"):
+            continue
+        theme_root = etree.fromstring(rel.target_part.blob)
+        font_scheme = theme_root.find(f".//{qn('a:' + font_tag)}")
+        if font_scheme is None:
+            continue
+        latin = font_scheme.find(qn("a:latin"))
+        if latin is not None:
+            typeface = latin.get("typeface")
+            if typeface:
+                return str(typeface)
+    return None
+
+
+def _font_from_rpr(rpr: Any | None, document: "Document") -> str | None:
+    if rpr is None:
+        return None
+    r_fonts = rpr.find(qn("w:rFonts"))
+    if r_fonts is None:
+        return None
+    ascii_font = r_fonts.get(qn("w:ascii"))
+    if ascii_font is not None:
+        return str(ascii_font)
+    theme_ref = r_fonts.get(qn("w:asciiTheme"))
+    if theme_ref is not None:
+        return _theme_font_typeface(document, theme_ref)
+    return None
+
+
+def _size_from_rpr(rpr: Any | None) -> float | None:
+    if rpr is None:
+        return None
+    sz = rpr.find(qn("w:sz"))
+    if sz is None:
+        return None
+    half_points = sz.get(qn("w:val"))
+    return float(half_points) / _HALF_POINTS_PER_POINT if half_points is not None else None
+
+
+def _style_rpr_chain(style: Any | None) -> list[Any]:
+    """Each style's own ``w:rPr``, nearest first, walking ``basedOn``
+    (python-docx's ``style.base_style``) so an unset property on a derived
+    style (e.g. List Paragraph) falls through to the style it's based on
+    (e.g. Normal), not straight past it to document defaults."""
+    chain = []
+    seen: set[int] = set()
+    current = style
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        rpr = current.element.find(qn("w:rPr"))
+        if rpr is not None:
+            chain.append(rpr)
+        current = current.base_style
+    return chain
+
+
 def effective_font(run: "Run", paragraph: "Paragraph") -> str:
     if run.font.name is not None:
         return run.font.name
 
-    style_font_name = paragraph.style.font.name if paragraph.style is not None else None
-    if style_font_name is not None:
-        return str(style_font_name)
+    document = _document_of(paragraph)
 
-    rpr = _doc_default_rpr(paragraph)
-    if rpr is not None:
-        r_fonts = rpr.find(qn("w:rFonts"))
-        if r_fonts is not None:
-            ascii_font = r_fonts.get(qn("w:ascii"))
-            if ascii_font is not None:
-                return str(ascii_font)
+    for rpr in _style_rpr_chain(paragraph.style):
+        font = _font_from_rpr(rpr, document)
+        if font is not None:
+            return font
 
-    message = "no font found in run, style, or document defaults"
+    doc_default_font = _font_from_rpr(_doc_default_rpr(document), document)
+    if doc_default_font is not None:
+        return doc_default_font
+
+    message = "no font found in run, style chain, or document defaults"
     raise ValueError(message)
 
 
@@ -141,19 +209,16 @@ def effective_size_pt(run: "Run", paragraph: "Paragraph") -> float:
     if run.font.size is not None:
         return float(run.font.size.pt)
 
-    style_font_size = paragraph.style.font.size if paragraph.style is not None else None
-    if style_font_size is not None:
-        return float(style_font_size.pt)
+    for rpr in _style_rpr_chain(paragraph.style):
+        size = _size_from_rpr(rpr)
+        if size is not None:
+            return size
 
-    rpr = _doc_default_rpr(paragraph)
-    if rpr is not None:
-        sz = rpr.find(qn("w:sz"))
-        if sz is not None:
-            half_points = sz.get(qn("w:val"))
-            if half_points is not None:
-                return float(half_points) / _HALF_POINTS_PER_POINT
+    doc_default_size = _size_from_rpr(_doc_default_rpr(_document_of(paragraph)))
+    if doc_default_size is not None:
+        return doc_default_size
 
-    message = "no size found in run, style, or document defaults"
+    message = "no size found in run, style chain, or document defaults"
     raise ValueError(message)
 
 
@@ -282,24 +347,16 @@ def extract_layout_signature(document: "Document") -> TemplateLayoutSignature:
 
 
 def _document_default_font(document: "Document") -> str:
-    rpr = _doc_default_rpr(document.paragraphs[0])
-    if rpr is not None:
-        r_fonts = rpr.find(qn("w:rFonts"))
-        if r_fonts is not None:
-            ascii_font = r_fonts.get(qn("w:ascii"))
-            if ascii_font is not None:
-                return str(ascii_font)
+    font = _font_from_rpr(_doc_default_rpr(document), document)
+    if font is not None:
+        return font
     message = "no document default font found"
     raise ValueError(message)
 
 
 def _document_default_size_pt(document: "Document") -> float:
-    rpr = _doc_default_rpr(document.paragraphs[0])
-    if rpr is not None:
-        sz = rpr.find(qn("w:sz"))
-        if sz is not None:
-            half_points = sz.get(qn("w:val"))
-            if half_points is not None:
-                return float(half_points) / _HALF_POINTS_PER_POINT
+    size = _size_from_rpr(_doc_default_rpr(document))
+    if size is not None:
+        return size
     message = "no document default size found"
     raise ValueError(message)

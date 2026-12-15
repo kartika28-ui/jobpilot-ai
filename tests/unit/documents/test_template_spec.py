@@ -82,3 +82,48 @@ def test_a_formatting_only_change_fails_the_signature_check_independently_of_che
     mutated_signature = extract_layout_signature(document)
 
     assert mutated_signature != EXPECTED_LAYOUT
+
+
+def test_load_verified_template_succeeds_on_the_real_approved_file() -> None:
+    document = load_verified_template()
+    assert len(document.paragraphs) == 31
+
+
+def test_load_verified_template_rejects_a_formatting_only_mutation(tmp_path: Path) -> None:
+    document = docx.Document(TEMPLATE_PATH)
+    document.paragraphs[0].runs[0].bold = False
+    mutated = tmp_path / "mutated.docx"
+    document.save(mutated)
+
+    with mutated.open("rb") as f:
+        mutated_sha256 = hashlib.sha256(f.read()).hexdigest()
+
+    with pytest.raises(TemplateIntegrityError):
+        load_verified_template(path=str(mutated), expected_sha256=mutated_sha256)
+
+
+def test_effective_font_resolves_theme_fonts_without_crashing() -> None:
+    # python-docx's own default blank document (used by docx_builder's
+    # synthetic fixtures) has no explicit default font anywhere -- its
+    # docDefaults and Normal style both point at a theme font instead.
+    document = docx.Document()
+    paragraph = document.add_paragraph()
+    run = paragraph.add_run("sample text")
+
+    assert run.font.name is None
+    assert effective_font(run, paragraph) == "Cambria"
+
+
+def test_effective_font_walks_the_style_basedon_chain() -> None:
+    # List Paragraph has no rPr of its own; it must fall through to Normal
+    # (its basedOn style) before falling all the way to document defaults,
+    # or a font set only on Normal would silently not apply to bullets.
+    document = docx.Document()
+    document.styles["Normal"].font.name = "Calibri"
+    paragraph = document.add_paragraph(style="List Paragraph")
+    run = paragraph.add_run("bullet text")
+
+    assert run.font.name is None
+    assert paragraph.style.font.name is None  # List Paragraph has no font of its own
+
+    assert effective_font(run, paragraph) == "Calibri"
