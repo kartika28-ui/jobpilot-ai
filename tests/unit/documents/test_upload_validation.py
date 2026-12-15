@@ -79,3 +79,45 @@ def test_xxe_payload_in_an_xml_part_is_rejected_as_corrupt() -> None:
     with pytest.raises(UploadValidationError) as exc_info:
         validate_upload(build_docx_with_xxe_payload())
     assert exc_info.value.details["reason"] == UploadRejectionReason.FILE_CORRUPT.value
+
+
+def test_docm_is_rejected_as_unsupported_file_type() -> None:
+    from tests.support.upload_fixtures import build_docm_bytes
+
+    with pytest.raises(UploadValidationError) as exc_info:
+        validate_upload(build_docm_bytes())
+    assert exc_info.value.details["reason"] == UploadRejectionReason.UNSUPPORTED_FILE_TYPE.value
+
+
+def test_dotx_template_is_rejected_as_unsupported_file_type() -> None:
+    from tests.support.upload_fixtures import build_dotx_bytes
+
+    with pytest.raises(UploadValidationError) as exc_info:
+        validate_upload(build_dotx_bytes())
+    assert exc_info.value.details["reason"] == UploadRejectionReason.UNSUPPORTED_FILE_TYPE.value
+
+
+def test_a_macro_is_rejected_as_active_content() -> None:
+    from tests.support.upload_fixtures import build_docx_with_macro_bytes
+
+    with pytest.raises(UploadValidationError) as exc_info:
+        validate_upload(build_docx_with_macro_bytes())
+    assert exc_info.value.details["reason"] == (
+        UploadRejectionReason.FILE_CONTAINS_ACTIVE_CONTENT.value
+    )
+
+
+def test_an_external_non_hyperlink_relationship_is_rejected() -> None:
+    from tests.support.upload_fixtures import build_docx_with_external_relationship_bytes
+
+    with pytest.raises(UploadValidationError) as exc_info:
+        validate_upload(build_docx_with_external_relationship_bytes())
+    assert exc_info.value.details["reason"] == (UploadRejectionReason.FILE_EXTERNAL_REFERENCE.value)
+
+
+def test_a_document_with_no_extractable_text_is_rejected() -> None:
+    from tests.support.upload_fixtures import build_docx_with_no_text_bytes
+
+    with pytest.raises(UploadValidationError) as exc_info:
+        validate_upload(build_docx_with_no_text_bytes())
+    assert exc_info.value.details["reason"] == UploadRejectionReason.FILE_NO_TEXT.value

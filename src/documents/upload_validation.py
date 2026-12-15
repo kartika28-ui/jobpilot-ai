@@ -10,7 +10,9 @@ the first check that fails.
 import io
 import zipfile
 
+import docx
 import olefile
+from lxml import etree
 
 from src.core.config import get_settings
 from src.core.exceptions import UploadRejectionReason, UploadValidationError
@@ -22,6 +24,15 @@ _ENCRYPTION_STREAM_NAME = "EncryptionInfo"
 _MAX_ZIP_ENTRIES = 1000
 _MAX_UNCOMPRESSED_TOTAL_BYTES = 50 * 1024 * 1024
 _MAX_COMPRESSION_RATIO = 100
+
+_CONTENT_TYPES_NS = "http://schemas.openxmlformats.org/package/2006/content-types"
+_MAIN_DOCUMENT_PART_NAME = "/word/document.xml"
+_MAIN_DOCUMENT_CONTENT_TYPE = (
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
+)
+
+_RELATIONSHIPS_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
+_HYPERLINK_RELATIONSHIP_SUFFIX = "/hyperlink"
 
 
 def _classify_non_zip_file(data: bytes) -> UploadRejectionReason:
@@ -79,6 +90,58 @@ def _check_no_xxe_payload(zf: zipfile.ZipFile) -> None:
             raise UploadValidationError(UploadRejectionReason.FILE_CORRUPT)
 
 
+def _check_ooxml_main_content_type(zf: zipfile.ZipFile) -> None:
+    try:
+        content_types_xml = zf.read("[Content_Types].xml")
+    except KeyError as exc:
+        raise UploadValidationError(UploadRejectionReason.UNSUPPORTED_FILE_TYPE) from exc
+
+    try:
+        root = etree.fromstring(content_types_xml)
+    except etree.XMLSyntaxError as exc:
+        raise UploadValidationError(UploadRejectionReason.FILE_CORRUPT) from exc
+
+    override = root.find(f'{{{_CONTENT_TYPES_NS}}}Override[@PartName="{_MAIN_DOCUMENT_PART_NAME}"]')
+    if override is None or override.get("ContentType") != _MAIN_DOCUMENT_CONTENT_TYPE:
+        raise UploadValidationError(UploadRejectionReason.UNSUPPORTED_FILE_TYPE)
+
+
+def _check_no_active_content(zf: zipfile.ZipFile) -> None:
+    for name in zf.namelist():
+        if (
+            name == "word/vbaProject.bin"
+            or name.startswith("word/activeX/")
+            or (name.startswith("word/embeddings/") and name.endswith(".bin"))
+        ):
+            raise UploadValidationError(UploadRejectionReason.FILE_CONTAINS_ACTIVE_CONTENT)
+
+
+def _check_no_disallowed_external_relationships(zf: zipfile.ZipFile) -> None:
+    for name in zf.namelist():
+        if not name.endswith(".rels"):
+            continue
+        try:
+            root = etree.fromstring(zf.read(name))
+        except etree.XMLSyntaxError as exc:
+            raise UploadValidationError(UploadRejectionReason.FILE_CORRUPT) from exc
+
+        for relationship in root.findall(f"{{{_RELATIONSHIPS_NS}}}Relationship"):
+            if relationship.get("TargetMode") != "External":
+                continue
+            rel_type = relationship.get("Type") or ""
+            if not rel_type.endswith(_HYPERLINK_RELATIONSHIP_SUFFIX):
+                raise UploadValidationError(UploadRejectionReason.FILE_EXTERNAL_REFERENCE)
+
+
+def _check_has_extractable_text(data: bytes) -> None:
+    # Only reached once every earlier check has passed, so it's safe to open
+    # the bytes with python-docx here.
+    document = docx.Document(io.BytesIO(data))
+    has_text = any(paragraph.text.strip() for paragraph in document.paragraphs)
+    if not has_text:
+        raise UploadValidationError(UploadRejectionReason.FILE_NO_TEXT)
+
+
 def validate_upload(data: bytes, *, max_bytes: int | None = None) -> None:
     resolved_max_bytes = (
         max_bytes if max_bytes is not None else get_settings().resume.max_upload_bytes
@@ -95,3 +158,7 @@ def validate_upload(data: bytes, *, max_bytes: int | None = None) -> None:
 
     zf = _check_zip_structure(data)
     _check_no_xxe_payload(zf)
+    _check_ooxml_main_content_type(zf)
+    _check_no_active_content(zf)
+    _check_no_disallowed_external_relationships(zf)
+    _check_has_extractable_text(data)
