@@ -15,6 +15,7 @@ dependencies = [
     "uvicorn[standard]>=0.32",
     "celery[redis]>=5.7",
     "python-docx>=1.2.0",
+    "olefile>=0.47",
 ]
 
 [dependency-groups]
@@ -27,6 +28,7 @@ dev = [
     "pytest-asyncio>=0.24",
     "pytest-cov>=6.0",
     "ruff>=0.8",
+    "types-olefile>=0.47.0.20260508",
 ]
 
 [tool.pytest.ini_options]

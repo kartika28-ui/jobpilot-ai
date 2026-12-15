@@ -159,6 +159,14 @@ class RateLimitSettings(_Section):
     enabled: bool = True
 
 
+class ResumeSettings(_Section):
+    """Resume upload limits (resume-processing.md §2)."""
+
+    model_config = SettingsConfigDict(env_prefix="RESUME_")
+
+    max_upload_bytes: PositiveInt = 5_242_880  # 5 MiB
+
+
 class TemplateSettings(_Section):
     """The approved resume template asset (CLAUDE.md §18.1). The checksum
     here is a settings value, not a hardcoded literal in business logic, but
@@ -184,6 +192,7 @@ class Settings(BaseModel):
     celery: CelerySettings
     rate_limit: RateLimitSettings
     template: TemplateSettings
+    resume: ResumeSettings
 
 
 @lru_cache(maxsize=1)
@@ -198,4 +207,5 @@ def get_settings() -> Settings:
         celery=CelerySettings(),
         rate_limit=RateLimitSettings(),
         template=TemplateSettings(),
+        resume=ResumeSettings(),
     )

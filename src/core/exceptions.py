@@ -19,6 +19,25 @@ class ErrorCode(StrEnum):
     AUTHENTICATION_FAILED = "AUTHENTICATION_FAILED"
     FORBIDDEN = "FORBIDDEN"
     RATE_LIMITED = "RATE_LIMITED"
+    FILE_TOO_LARGE = "FILE_TOO_LARGE"
+    UNSUPPORTED_FILE_TYPE = "UNSUPPORTED_FILE_TYPE"
+
+
+class UploadRejectionReason(StrEnum):
+    """The specific reason a resume upload was rejected (resume-processing.md
+    §2). Always carried in ``details.reason``, even for the two reasons
+    (``FILE_TOO_LARGE``, ``UNSUPPORTED_FILE_TYPE``) that also get their own
+    top-level ``ErrorCode`` and HTTP status."""
+
+    FILE_EMPTY = "FILE_EMPTY"
+    FILE_TOO_LARGE = "FILE_TOO_LARGE"
+    UNSUPPORTED_FILE_TYPE = "UNSUPPORTED_FILE_TYPE"
+    FILE_ENCRYPTED = "FILE_ENCRYPTED"
+    FILE_CORRUPT = "FILE_CORRUPT"
+    FILE_SUSPICIOUS = "FILE_SUSPICIOUS"
+    FILE_CONTAINS_ACTIVE_CONTENT = "FILE_CONTAINS_ACTIVE_CONTENT"
+    FILE_EXTERNAL_REFERENCE = "FILE_EXTERNAL_REFERENCE"
+    FILE_NO_TEXT = "FILE_NO_TEXT"
 
 
 class DomainError(Exception):
@@ -137,6 +156,52 @@ class RateLimitedError(DomainError):
         self.retry_after_seconds = retry_after_seconds
 
 
+_UPLOAD_REJECTION_MESSAGES: dict[UploadRejectionReason, str] = {
+    UploadRejectionReason.FILE_EMPTY: "The uploaded file is empty.",
+    UploadRejectionReason.FILE_TOO_LARGE: "The uploaded file is too large.",
+    UploadRejectionReason.UNSUPPORTED_FILE_TYPE: "Please upload your resume as a .docx file.",
+    UploadRejectionReason.FILE_ENCRYPTED: "The uploaded file is password-protected or encrypted.",
+    UploadRejectionReason.FILE_CORRUPT: "The uploaded file could not be read.",
+    UploadRejectionReason.FILE_SUSPICIOUS: "The uploaded file failed a safety check.",
+    UploadRejectionReason.FILE_CONTAINS_ACTIVE_CONTENT: (
+        "The uploaded file contains macros or active content, which is not allowed."
+    ),
+    UploadRejectionReason.FILE_EXTERNAL_REFERENCE: (
+        "The uploaded file references external content, which is not allowed."
+    ),
+    UploadRejectionReason.FILE_NO_TEXT: "No readable text was found in the uploaded file.",
+}
+
+_UPLOAD_REJECTION_STATUS_CODES: dict[UploadRejectionReason, int] = {
+    UploadRejectionReason.FILE_TOO_LARGE: 413,
+    UploadRejectionReason.UNSUPPORTED_FILE_TYPE: 415,
+}
+
+_UPLOAD_REJECTION_ERROR_CODES: dict[UploadRejectionReason, ErrorCode] = {
+    UploadRejectionReason.FILE_TOO_LARGE: ErrorCode.FILE_TOO_LARGE,
+    UploadRejectionReason.UNSUPPORTED_FILE_TYPE: ErrorCode.UNSUPPORTED_FILE_TYPE,
+}
+
+
+class UploadValidationError(DomainError):
+    """A resume upload failed a deterministic safety or format check
+    (resume-processing.md §2). Every reason carries a distinct,
+    candidate-facing message and ``details.reason``; only ``FILE_TOO_LARGE``
+    and ``UNSUPPORTED_FILE_TYPE`` get their own top-level ``ErrorCode`` and
+    HTTP status (413/415) — every other reason is a generic 400
+    ``VALIDATION_FAILED`` with the specific reason in ``details``.
+    """
+
+    def __init__(self, reason: UploadRejectionReason) -> None:
+        super().__init__(
+            code=_UPLOAD_REJECTION_ERROR_CODES.get(reason, ErrorCode.VALIDATION_FAILED),
+            message=_UPLOAD_REJECTION_MESSAGES[reason],
+            status_code=_UPLOAD_REJECTION_STATUS_CODES.get(reason, 400),
+            details={"reason": reason.value},
+        )
+        self.reason = reason
+
+
 __all__ = [
     "AuthenticationError",
     "ConflictError",
@@ -146,5 +211,7 @@ __all__ = [
     "NotFoundError",
     "RateLimitedError",
     "ServiceUnavailableError",
+    "UploadRejectionReason",
+    "UploadValidationError",
     "ValidationFailedError",
 ]
