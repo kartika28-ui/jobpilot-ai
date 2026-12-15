@@ -12,6 +12,7 @@ from src.core.config.settings import (
     Settings,
     StorageBackendName,
     StorageSettings,
+    TemplateSettings,
     get_settings,
 )
 
@@ -29,5 +30,6 @@ __all__ = [
     "Settings",
     "StorageBackendName",
     "StorageSettings",
+    "TemplateSettings",
     "get_settings",
 ]

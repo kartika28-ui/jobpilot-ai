@@ -159,6 +159,19 @@ class RateLimitSettings(_Section):
     enabled: bool = True
 
 
+class TemplateSettings(_Section):
+    """The approved resume template asset (CLAUDE.md §18.1). The checksum
+    here is a settings value, not a hardcoded literal in business logic, but
+    it must only change alongside a product-owner-approved new template
+    version (CLAUDE.md §18.1 item 7) — never to make a drifted file pass.
+    """
+
+    model_config = SettingsConfigDict(env_prefix="TEMPLATE_")
+
+    path: str = "assets/templates/jobpilot-resume-template.docx"
+    sha256: str = "c2414c7f343db71e153ae04187221bdcb444f018ba7af0e1604b26d4dcaf9fcb"
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -170,6 +183,7 @@ class Settings(BaseModel):
     storage: StorageSettings
     celery: CelerySettings
     rate_limit: RateLimitSettings
+    template: TemplateSettings
 
 
 @lru_cache(maxsize=1)
@@ -183,4 +197,5 @@ def get_settings() -> Settings:
         storage=StorageSettings(),
         celery=CelerySettings(),
         rate_limit=RateLimitSettings(),
+        template=TemplateSettings(),
     )

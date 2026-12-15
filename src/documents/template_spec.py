@@ -7,11 +7,17 @@ that fallback chain so a signature built from this module reflects what the
 document actually renders as, not what each run happens to say directly.
 """
 
+import hashlib
+from importlib import resources
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import docx
 from docx.enum.text import WD_TAB_ALIGNMENT
 from docx.oxml.ns import qn
 from pydantic import BaseModel, ConfigDict
+
+from src.core.config import get_settings
 
 if TYPE_CHECKING:
     from docx.document import Document
@@ -57,6 +63,45 @@ class TemplateLayoutSignature(BaseModel):
     default_font: str
     default_size_pt: float
     paragraphs: tuple[ParagraphSignature, ...]
+
+
+class TemplateIntegrityError(Exception):
+    """Raised when the template file on disk doesn't match the frozen,
+    product-owner-approved checksum or structural signature."""
+
+
+def _load_expected_layout() -> TemplateLayoutSignature:
+    # A frozen recording of the real template's structure, captured once and
+    # committed as source (CLAUDE.md §18.1 item 7) — never recomputed from
+    # the live file, which would make every comparison tautological.
+    data = resources.files("src.documents").joinpath("expected_template_layout.json").read_text()
+    return TemplateLayoutSignature.model_validate_json(data)
+
+
+EXPECTED_LAYOUT = _load_expected_layout()
+
+
+def load_verified_template(
+    path: str | None = None, expected_sha256: str | None = None
+) -> "Document":
+    settings = get_settings().template
+    resolved_path = path if path is not None else settings.path
+    resolved_sha256 = expected_sha256 if expected_sha256 is not None else settings.sha256
+
+    with Path(resolved_path).open("rb") as f:
+        actual_sha256 = hashlib.sha256(f.read()).hexdigest()
+
+    if actual_sha256 != resolved_sha256:
+        message = f"template checksum mismatch: expected {resolved_sha256}, got {actual_sha256}"
+        raise TemplateIntegrityError(message)
+
+    document = docx.Document(resolved_path)
+    actual_signature = extract_layout_signature(document)
+    if actual_signature != EXPECTED_LAYOUT:
+        message = "template structural signature does not match the approved layout"
+        raise TemplateIntegrityError(message)
+
+    return document
 
 
 def _doc_default_rpr(paragraph: "Paragraph") -> Any | None:

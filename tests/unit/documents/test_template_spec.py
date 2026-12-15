@@ -1,9 +1,17 @@
+import hashlib
+import shutil
+from pathlib import Path
+
 import docx
+import pytest
 
 from src.documents.template_spec import (
+    EXPECTED_LAYOUT,
+    TemplateIntegrityError,
     effective_font,
     effective_size_pt,
     extract_layout_signature,
+    load_verified_template,
 )
 
 TEMPLATE_PATH = "assets/templates/jobpilot-resume-template.docx"
@@ -49,3 +57,28 @@ def test_extraction_matches_the_real_templates_known_structure() -> None:
     assert first_bullet.left_indent_in == 0.25
     assert first_bullet.num_id is not None
     assert first_bullet.runs[0].effective_size_pt == 10.5
+
+
+def test_a_single_byte_mutation_fails_the_checksum_check(tmp_path: Path) -> None:
+    mutated = tmp_path / "mutated.docx"
+    shutil.copy(TEMPLATE_PATH, mutated)
+    with mutated.open("r+b") as f:
+        f.seek(0)
+        byte = f.read(1)
+        f.seek(0)
+        f.write(bytes([byte[0] ^ 0xFF]))
+
+    with Path(TEMPLATE_PATH).open("rb") as f:
+        real_sha256 = hashlib.sha256(f.read()).hexdigest()
+
+    with pytest.raises(TemplateIntegrityError):
+        load_verified_template(path=str(mutated), expected_sha256=real_sha256)
+
+
+def test_a_formatting_only_change_fails_the_signature_check_independently_of_checksum() -> None:
+    document = docx.Document(TEMPLATE_PATH)
+    document.paragraphs[0].runs[0].bold = False  # was True — flip it in memory only
+
+    mutated_signature = extract_layout_signature(document)
+
+    assert mutated_signature != EXPECTED_LAYOUT
