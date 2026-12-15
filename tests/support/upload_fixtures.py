@@ -148,6 +148,21 @@ def build_zip_bomb_bytes() -> bytes:
     return buffer.getvalue()
 
 
+def build_zip_bomb_with_lied_size_bytes() -> bytes:
+    """A ZIP whose one entry really does inflate to 60 MiB, but whose local
+    and central-directory headers both claim the entry is only 100 bytes
+    uncompressed. ``info.file_size`` is attacker-controlled metadata, not a
+    verified fact -- a check that trusts it rather than the bytes actually
+    produced during decompression can be bypassed this way."""
+    real_size = 60 * 1024 * 1024
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+        zf.writestr("word/document.xml", b"\x00" * real_size)
+    raw = buffer.getvalue()
+    lied_size = 100
+    return raw.replace(struct.pack("<I", real_size), struct.pack("<I", lied_size))
+
+
 def _rewrite_zip_entry(data: bytes, entry_name: str, new_content: bytes) -> bytes:
     in_buffer = io.BytesIO(data)
     out_buffer = io.BytesIO()
@@ -223,6 +238,32 @@ def build_docx_with_no_text_bytes() -> bytes:
     buffer = io.BytesIO()
     document.save(buffer)
     return buffer.getvalue()
+
+
+def build_docx_with_text_only_in_a_table_bytes() -> bytes:
+    """A resume laid out entirely in a table -- no top-level paragraph
+    carries any text, but a table cell does (CLAUDE.md §4.2: uploads may
+    use any layout)."""
+    document = docx.Document()
+    table = document.add_table(rows=1, cols=1)
+    table.cell(0, 0).paragraphs[0].add_run("Real resume content, inside a table cell.")
+    buffer = io.BytesIO()
+    document.save(buffer)
+    return buffer.getvalue()
+
+
+def build_docx_with_malformed_main_document_xml() -> bytes:
+    base = build_valid_docx_bytes()
+    return _rewrite_zip_entry(base, "word/document.xml", b"<broken xml not closed")
+
+
+def build_docx_with_uppercase_macro_bytes() -> bytes:
+    """Same active-content payload as `build_docx_with_macro_bytes`, but at
+    a differently-cased path -- OOXML part names inside a ZIP are not
+    reliably case-normalised, so a case-sensitive check can be bypassed by
+    a differently-cased macro part name."""
+    base = build_valid_docx_bytes()
+    return _add_zip_entry(base, "word/VBAProject.bin", b"\x00" * 16)
 
 
 def build_docx_with_xxe_payload() -> bytes:
